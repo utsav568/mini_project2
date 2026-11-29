@@ -163,7 +163,7 @@ export const EmergencyMap: React.FC<EmergencyMapProps> = ({
     <div className="relative w-full rounded-xl overflow-hidden border border-slate-800" style={{ height }}>
       <div ref={mapContainerRef} className="w-full h-full" />
       {pickable && (
-        <div className="absolute top-3 left-3 z-[1000] bg-slate-900/90 border border-cyan-500/30 px-3 py-1.5 rounded-lg text-xs text-cyan-400 font-mono backdrop-blur flex items-center gap-1.5 shadow-lg">
+        <div className="absolute top-3 right-3 z-[1000] bg-slate-900/90 border border-cyan-500/30 px-3 py-1.5 rounded-lg text-xs text-cyan-400 font-mono backdrop-blur flex items-center gap-1.5 shadow-lg">
           <span>📍</span> Click anywhere on map to pin accident scene
         </div>
       )}

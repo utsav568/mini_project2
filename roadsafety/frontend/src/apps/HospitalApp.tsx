@@ -78,8 +78,11 @@ export const HospitalApp: React.FC = () => {
     try {
       await apiUpdateHospitalBeds(selectedHospitalId, newCount);
       loadHospitalData();
-    } catch (err) {
-      alert('Failed to update bed capacity');
+    } catch (err: any) {
+      if (err.message && err.message.includes('Session expired')) {
+        setCurrentUser(null);
+      }
+      alert(err.message || 'Failed to update bed capacity');
     }
   };
 
@@ -89,8 +92,11 @@ export const HospitalApp: React.FC = () => {
     try {
       await apiUpdateHospitalBeds(selectedHospitalId, curHosp.available_icu_beds, newStatus);
       loadHospitalData();
-    } catch (err) {
-      alert('Failed to update operational status');
+    } catch (err: any) {
+      if (err.message && err.message.includes('Session expired')) {
+        setCurrentUser(null);
+      }
+      alert(err.message || 'Failed to update operational status');
     }
   };
 
@@ -99,6 +105,9 @@ export const HospitalApp: React.FC = () => {
       await apiReservationAction(resId, action);
       loadHospitalData();
     } catch (err: any) {
+      if (err.message && err.message.includes('Session expired')) {
+        setCurrentUser(null);
+      }
       alert(err.message || `Failed to execute ${action}`);
     }
   };

@@ -40,8 +40,18 @@ export function apiLogout() {
 }
 
 export function getStoredUser(): User | null {
+  const token = localStorage.getItem('roadsos_token');
   const user = localStorage.getItem('roadsos_user');
-  return user ? JSON.parse(user) : null;
+  if (!token || !user) {
+    localStorage.removeItem('roadsos_token');
+    localStorage.removeItem('roadsos_user');
+    return null;
+  }
+  try {
+    return JSON.parse(user);
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -150,6 +160,10 @@ export async function apiGetDriverActiveDispatch(): Promise<{
   const res = await fetch(`${API_BASE}/api/vehicles/driver/active-dispatch`, {
     headers: getAuthHeader(),
   });
+  if (res.status === 401) {
+    apiLogout();
+    throw new Error('Unauthorized');
+  }
   if (!res.ok) return { active: false, dispatch: null, incident: null, vehicle: null };
   return res.json();
 }
@@ -163,6 +177,14 @@ export async function apiDriverAction(action: string, reason?: string, hospitalI
     },
     body: JSON.stringify({ action, reason, destination_hospital_id: hospitalId }),
   });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      apiLogout();
+      throw new Error('Session expired. Please sign in again.');
+    }
+    throw new Error(err.detail || `Action ${action} failed`);
+  }
   return res.json();
 }
 
@@ -196,6 +218,14 @@ export async function apiUpdateHospitalBeds(hospitalId: number, icuBeds: number,
     },
     body: JSON.stringify({ available_icu_beds: icuBeds, status }),
   });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      apiLogout();
+      throw new Error('Session expired. Please sign in to update beds.');
+    }
+    throw new Error(err.detail || 'Failed to update beds');
+  }
   return res.json();
 }
 

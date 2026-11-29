@@ -93,7 +93,10 @@ export const DriverApp: React.FC = () => {
         setActiveDispatch(null);
         setActiveIncident(null);
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (err.message === 'Unauthorized') {
+        setCurrentUser(null);
+      }
       console.warn('Failed to load active dispatch');
     } finally {
       setIsLoading(false);
@@ -105,6 +108,9 @@ export const DriverApp: React.FC = () => {
       await apiDriverAction(action, reason, hospitalId);
       await loadActiveDispatch();
     } catch (err: any) {
+      if (err.message && err.message.includes('Session expired')) {
+        setCurrentUser(null);
+      }
       alert(err.message || `Failed to execute ${action}`);
     }
   };

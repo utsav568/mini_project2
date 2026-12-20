@@ -71,6 +71,9 @@ Double-click:
 ```powershell
 # Run the 12-test automated ecosystem verification suite
 .\roadsafety\venv\Scripts\python.exe roadsafety\test_ecosystem.py
+
+# Run isolated backend unit tests (in-memory SQLite, safe to run anytime)
+.\roadsafety\venv\Scripts\python.exe -m unittest discover -s roadsafety\tests -v
 ```
 
 ---
@@ -89,8 +92,9 @@ Double-click:
 
 ## 📡 Central REST & WebSocket Endpoints
 
-- `GET /api/health`: Health status and database engine metadata.
+- `GET /api/health`: Live health diagnostics, DB connectivity check (`SELECT 1`), WebSocket count, and operational totals.
 - `POST /api/auth/login`: User and driver authentication returning signed JWT.
+- `POST /api/auth/register`: Public citizen self-registration with input validation and role restriction.
 - `POST /api/incidents`: Public incident intake with automated on-device AI triage.
 - `GET /api/incidents`: Filterable incident directory.
 - `POST /api/incidents/{id}/verify`: Control room verification or rejection.
@@ -99,7 +103,12 @@ Double-click:
 - `POST /api/vehicles/driver/action`: Driver state transitions.
 - `POST /api/vehicles/driver/gps`: Live driver telemetry updates.
 - `GET /api/hospitals`: Regional trauma center live bed capacities.
-- `POST /api/hospitals/reserve`: Transactional bed reservations.
+- `POST /api/hospitals/reserve`: Transactional bed reservations with collision-safe IDs.
+- `GET /api/analytics/kpis`: Live KPIs (including response time computed from dispatch timestamps).
+- `GET /api/analytics/summary`: Severity/category/status breakdown, live vehicle utilization, and ICU occupancy.
+- `GET /api/analytics/export/csv`: Downloadable CSV incident export (optional `status` and `severity` query filters).
+- `GET /api/analytics/export/json`: Structured JSON incident export (optional `status` and `severity` query filters).
+- `GET /api/analytics/audit-logs`: Immutable system audit log viewer (admin/operator only).
 - `POST /api/routing/route`: Dijkstra path computation on municipal graph.
 - `POST /api/mesh/simulate`: V2X 24-byte BLE packet simulation with CRC-32 checksum.
 - `WS /ws/telemetry`: Bi-directional real-time event broadcasting.

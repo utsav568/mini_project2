@@ -6,7 +6,8 @@ Real-time KPI summaries, operational charts data, and CSV report export.
 
 import io
 import csv
-from datetime import datetime, timezone
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
@@ -171,6 +172,49 @@ def export_incidents_json(
                 "created_at": inc.created_at.isoformat() if inc.created_at else None,
             }
             for inc in incidents
+        ],
+    }
+
+
+@router.get("/trends")
+def get_incident_trends(
+    days: int = Query(7, ge=1, le=90, description="Number of past days to aggregate"),
+    db: Session = Depends(get_db),
+):
+    """Aggregate daily incident volume and severity breakdown for trend charts."""
+    today = datetime.now(timezone.utc).date()
+    start_date = today - timedelta(days=days - 1)
+    start_dt = datetime.combine(start_date, datetime.min.time())
+
+    incidents = db.query(Incident).filter(Incident.created_at >= start_dt).all()
+    buckets = {
+        (start_date + timedelta(days=i)).isoformat(): {
+            "date": (start_date + timedelta(days=i)).isoformat(),
+            "total": 0,
+            "by_severity": defaultdict(int),
+        }
+        for i in range(days)
+    }
+
+    for inc in incidents:
+        if not inc.created_at:
+            continue
+        day_key = inc.created_at.date().isoformat()
+        if day_key in buckets:
+            buckets[day_key]["total"] += 1
+            buckets[day_key]["by_severity"][inc.severity or "Unknown"] += 1
+
+    return {
+        "days": days,
+        "start_date": start_date.isoformat(),
+        "end_date": today.isoformat(),
+        "series": [
+            {
+                "date": item["date"],
+                "total": item["total"],
+                "by_severity": dict(item["by_severity"]),
+            }
+            for item in buckets.values()
         ],
     }
 

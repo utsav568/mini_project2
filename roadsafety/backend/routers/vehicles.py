@@ -234,6 +234,37 @@ async def update_vehicle_status(
     }
 
 
+class VehicleRefuelRequest(BaseModel):
+    fuel_level_pct: int = 100
+
+
+@router.post("/{vehicle_id}/refuel")
+def refuel_vehicle(
+    vehicle_id: int,
+    payload: VehicleRefuelRequest,
+    db: Session = Depends(get_db),
+    user = Depends(require_roles(["CONTROL_ROOM_OPERATOR", "admin", "dispatcher"])),
+):
+    """Record a vehicle refuel action (defaults to full tank 100%)."""
+    veh = db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
+    if not veh:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+    if not (0 <= payload.fuel_level_pct <= 100):
+        raise HTTPException(status_code=400, detail="fuel_level_pct must be between 0 and 100")
+    prev = veh.fuel_level_pct
+    veh.fuel_level_pct = int(payload.fuel_level_pct)
+    record_audit(db, user.username, user.role, "REFUEL_VEHICLE", veh.callsign, f"{prev}% -> {veh.fuel_level_pct}%")
+    db.commit()
+    db.refresh(veh)
+    return {
+        "success": True,
+        "vehicle_id": veh.id,
+        "callsign": veh.callsign,
+        "previous_fuel_pct": prev,
+        "fuel_level_pct": veh.fuel_level_pct,
+    }
+
+
 @router.get("", response_model=List[VehicleResponse])
 def get_fleet(db: Session = Depends(get_db)):
     """Retrieve all emergency response fleet units with live availability."""

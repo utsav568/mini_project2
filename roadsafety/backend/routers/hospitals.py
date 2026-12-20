@@ -607,6 +607,44 @@ async def update_blood_bank_status(
     }
 
 
+class HospitalBedToggle(BaseModel):
+    is_occupied: bool
+    current_reservation_id: Optional[str] = None
+
+
+@router.patch("/{hospital_id}/bed-inventory/{bed_id}")
+def update_bed_occupancy(
+    hospital_id: int,
+    bed_id: int,
+    payload: HospitalBedToggle,
+    db: Session = Depends(get_db),
+    user = Depends(get_current_user),
+):
+    """Toggle occupied state for an individual tracked hospital bed."""
+    bed = db.query(HospitalBed).filter(
+        HospitalBed.id == bed_id,
+        HospitalBed.hospital_id == hospital_id,
+    ).first()
+    if not bed:
+        raise HTTPException(status_code=404, detail="Tracked hospital bed not found")
+    bed.is_occupied = bool(payload.is_occupied)
+    bed.current_reservation_id = payload.current_reservation_id if bed.is_occupied else None
+    record_audit(
+        db, user.username, user.role, "UPDATE_BED_STATE", f"H{hospital_id}:{bed.bed_number}",
+        f"occupied={bed.is_occupied}"
+    )
+    db.commit()
+    db.refresh(bed)
+    return {
+        "success": True,
+        "id": bed.id,
+        "hospital_id": hospital_id,
+        "bed_number": bed.bed_number,
+        "is_occupied": bool(bed.is_occupied),
+        "current_reservation_id": bed.current_reservation_id,
+    }
+
+
 @router.get("/{hospital_id}/reservations")
 def get_hospital_reservations(hospital_id: int, db: Session = Depends(get_db)):
     """Retrieve all active bed reservations for this hospital."""

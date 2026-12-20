@@ -45,6 +45,24 @@ def _serialize_driver(d: Driver) -> dict:
     }
 
 
+@router.get("/summary")
+def get_drivers_summary(db: Session = Depends(get_db)):
+    """Return driver roster totals grouped by duty status and vehicle assignment."""
+    drivers = db.query(Driver).all()
+    by_status = {s: 0 for s in ALLOWED_DUTY_STATUSES}
+    assigned = 0
+    for d in drivers:
+        by_status[d.duty_status] = by_status.get(d.duty_status, 0) + 1
+        if d.assigned_vehicle_id is not None:
+            assigned += 1
+    return {
+        "total_drivers": len(drivers),
+        "assigned_to_vehicle": assigned,
+        "unassigned": max(0, len(drivers) - assigned),
+        "by_duty_status": by_status,
+    }
+
+
 @router.get("")
 def list_drivers(
     duty_status: Optional[str] = Query(None, description="Filter by duty status"),
@@ -133,34 +151,6 @@ def update_driver_duty(
     db.commit()
     db.refresh(driver)
     return {"success": True, "driver": _serialize_driver(driver)}
-
-
-@router.get("/{driver_id}/stats")
-def get_driver_stats(driver_id: int, db: Session = Depends(get_db)):
-    """Return dispatch count, completed missions, and average response time for a driver."""
-    driver = db.query(Driver).filter(Driver.id == driver_id).first()
-    if not driver:
-        raise HTTPException(status_code=404, detail="Driver not found")
-
-    dispatches = db.query(Dispatch).filter(Dispatch.driver_id == driver_id).all()
-    completed = sum(1 for d in dispatches if d.status == "Completed")
-    rejected = sum(1 for d in dispatches if d.status == "Rejected")
-    durations = [
-        (d.on_scene_at - d.assigned_at).total_seconds() / 60.0
-        for d in dispatches
-        if d.assigned_at and d.on_scene_at and d.on_scene_at >= d.assigned_at
-    ]
-    avg_resp = round(sum(durations) / len(durations), 2) if durations else 0.0
-    total_dist = round(sum(float(d.route_distance_km or 0.0) for d in dispatches), 2)
-
-    return {
-        "driver": _serialize_driver(driver),
-        "total_dispatches": len(dispatches),
-        "completed_dispatches": completed,
-        "rejected_dispatches": rejected,
-        "avg_response_time_min": avg_resp,
-        "total_distance_km": total_dist,
-    }
 
 
 class DriverAssignVehicle(BaseModel):

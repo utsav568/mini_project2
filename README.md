@@ -95,26 +95,51 @@ Double-click:
 - `GET /api/health`: Live health diagnostics, DB connectivity check (`SELECT 1`), WebSocket count, and operational totals.
 - `POST /api/auth/login`: User and driver authentication returning signed JWT.
 - `POST /api/auth/register`: Public citizen self-registration with input validation and role restriction.
+- `POST /api/auth/change-password`: Authenticated user password change.
+- `GET /api/auth/profile` & `PATCH /api/auth/profile`: Citizen contact, emergency contact, and language preferences.
+- `PATCH /api/auth/users/{user_id}/status`: Admin user account activation/deactivation toggle.
 - `POST /api/incidents`: Public incident intake with automated on-device AI triage.
 - `GET /api/incidents`: Filterable incident directory.
+- `GET /api/incidents/nearby`: Haversine radius lookup for duplicate detection and clustering.
+- `GET /api/incidents/priority-queue`: Active incidents ranked by urgency with live golden-hour SLA status.
+- `GET /api/incidents/{id}/history`: Chronological status transition timeline.
 - `POST /api/incidents/{id}/verify`: Control room verification or rejection.
+- `PATCH /api/incidents/{id}/priority`: Manual operator severity, urgency, and SLA override with audit trail.
 - `GET /api/vehicles`: Fleet unit status and current coordinates.
+- `GET /api/vehicles/summary`: Fleet status/type counts, average fuel level, and low-fuel alerts.
+- `GET /api/vehicles/nearest`: Ranked available emergency vehicles by estimated distance and ETA.
+- `GET /api/vehicles/{vehicle_id}/history`: GPS telemetry breadcrumb trail.
+- `PATCH /api/vehicles/{vehicle_id}/status`: Fuel level, station base, and maintenance status updates (active-dispatch guarded).
 - `POST /api/vehicles/dispatch`: Concurrency-locked vehicle assignment.
 - `POST /api/vehicles/driver/action`: Driver state transitions.
 - `POST /api/vehicles/driver/gps`: Live driver telemetry updates.
 - `GET /api/hospitals`: Regional trauma center live bed capacities.
 - `GET /api/hospitals/summary`: Aggregated regional ICU/general bed capacity, occupancy %, and status counts.
+- `GET /api/hospitals/recommend`: Non-diversion hospital recommender ranked by ETA and bed availability.
 - `POST /api/hospitals/reserve`: Transactional bed reservations with collision-safe IDs.
+- `POST /api/hospitals/handoffs` & `GET /api/hospitals/{id}/handoffs`: Clinical patient handover logging and history.
+- `GET /api/hospitals/{id}/bed-inventory` & `POST /api/hospitals/{id}/bed-inventory`: Room/bay-level bed inventory tracking.
+- `PATCH /api/hospitals/{id}/blood-bank`: Live blood bank stock update with WebSocket broadcast.
+- `GET /api/notifications` & `GET /api/notifications/unread-count`: Persistent role-scoped alert feed and unread count.
+- `POST /api/notifications`, `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all`: Create and acknowledge alerts.
 - `GET /api/analytics/kpis`: Live KPIs (including response time computed from dispatch timestamps).
 - `GET /api/analytics/summary`: Severity/category/status breakdown, live vehicle utilization, and ICU occupancy.
 - `GET /api/analytics/trends`: Daily incident counts and severity breakdown (`days=1..90`).
+- `GET /api/analytics/hotspots`: Spatial grid clustering for accident hotspot density.
+- `GET /api/analytics/sla-compliance`: Golden-hour SLA compliance report by severity.
+- `GET /api/analytics/fleet-performance`: Per-vehicle dispatch volume, response time, and distance leaderboard.
 - `GET /api/analytics/export/csv`: Downloadable CSV incident export (optional `status` and `severity` query filters).
 - `GET /api/analytics/export/json`: Structured JSON incident export (optional `status` and `severity` query filters).
 - `GET /api/analytics/audit-logs`: Immutable system audit log viewer (admin/operator only).
 - `POST /api/ai/analyze`: On-demand AI triage analysis with live confidence scores and input validation.
+- `POST /api/ai/batch-analyze`: Batch AI triage for up to 25 incident statements.
+- `GET /api/ai/rubric`: Triage severity tiers, fire keywords, and default SLA thresholds.
 - `POST /api/routing/route`: Dijkstra path computation on municipal graph with GPS bounds checks and haversine distance.
 - `GET /api/routing/nearest-hospital`: Locate nearest trauma center to given GPS coordinates.
+- `GET /api/routing/compare-hospitals`: Multi-hospital road-network route and ETA comparison.
 - `POST /api/mesh/simulate`: V2X 24-byte BLE packet simulation with CRC-32 checksum and validated hop/urgency bounds.
+- `GET /api/mesh/nodes`, `POST /api/mesh/nodes`, `PATCH /api/mesh/nodes/{node_id}/status`: V2X mesh node registry and status control.
+- `GET /api/mesh/summary`: Mesh network health, node counts, average latency, and delivery ratio.
 - `GET /api/mesh/logs`: Recent V2X relay logs (`limit=1..200`).
 - `WS /ws/telemetry`: Bi-directional real-time event broadcasting.
 

@@ -7,15 +7,50 @@ Real-time KPI summaries, operational charts data, and CSV report export.
 import io
 import csv
 from datetime import datetime
-from fastapi import APIRouter, Depends, Response
+from typing import Optional
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from ..database import get_db
-from ..models import Incident, Vehicle, Hospital, Dispatch
+from ..models import Incident, Vehicle, Hospital, Dispatch, AuditLog, User
 from ..schemas import KPISummary
+from ..security import require_roles
 
 router = APIRouter(prefix="/api/analytics", tags=["Operations Analytics"])
+
+ACTIVE_VEHICLE_STATUSES = [
+    "Assigned", "En Route", "On Scene", "Transporting Patient", "At Hospital"
+]
+
+
+def _compute_avg_response_time_min(db: Session) -> float:
+    """Compute average dispatch-to-scene response time in minutes."""
+    completed = db.query(Dispatch).filter(
+        Dispatch.assigned_at.isnot(None),
+        Dispatch.on_scene_at.isnot(None),
+    ).all()
+    durations = [
+        (d.on_scene_at - d.assigned_at).total_seconds() / 60.0
+        for d in completed
+        if d.on_scene_at >= d.assigned_at
+    ]
+    if durations:
+        return round(sum(durations) / len(durations), 2)
+
+    # Fallback to average planned route ETA when no on-scene timestamps exist yet
+    avg_eta = db.query(func.avg(Dispatch.route_time_min)).filter(
+        Dispatch.route_time_min.isnot(None)
+    ).scalar()
+    return round(float(avg_eta), 2) if avg_eta is not None else 0.0
+
+
+def _apply_incident_filters(query, status: Optional[str], severity: Optional[str]):
+    if status:
+        query = query.filter(Incident.status == status)
+    if severity:
+        query = query.filter(Incident.severity == severity)
+    return query
 
 
 @router.get("/kpis", response_model=KPISummary)
@@ -26,7 +61,7 @@ def get_kpis(db: Session = Depends(get_db)):
     critical_inc = db.query(Incident).filter(Incident.urgency_index >= 7.5).count()
 
     avail_veh = db.query(Vehicle).filter(Vehicle.status == "Available").count()
-    disp_veh = db.query(Vehicle).filter(Vehicle.status.in_(["Assigned", "En Route", "On Scene", "Transporting Patient", "At Hospital"])).count()
+    disp_veh = db.query(Vehicle).filter(Vehicle.status.in_(ACTIVE_VEHICLE_STATUSES)).count()
 
     icu_avail = db.query(func.sum(Hospital.available_icu_beds)).scalar() or 0
     icu_total = db.query(func.sum(Hospital.total_icu_beds)).scalar() or 0
@@ -39,33 +74,44 @@ def get_kpis(db: Session = Depends(get_db)):
         "dispatched_vehicles": disp_veh,
         "available_icu_beds": int(icu_avail),
         "total_icu_beds": int(icu_total),
-        "average_response_time_min": 7.4,
+        "average_response_time_min": _compute_avg_response_time_min(db),
     }
 
 
 @router.get("/summary")
 def get_analytics_summary(db: Session = Depends(get_db)):
     """Retrieve structured data for dashboards and chart visualizations."""
-    # Severity distribution
     severity_counts = db.query(Incident.severity, func.count(Incident.incident_id)).group_by(Incident.severity).all()
-    # Category distribution
     category_counts = db.query(Incident.category, func.count(Incident.incident_id)).group_by(Incident.category).all()
-    # Status distribution
     status_counts = db.query(Incident.status, func.count(Incident.incident_id)).group_by(Incident.status).all()
+
+    total_vehicles = db.query(Vehicle).count()
+    active_vehicles = db.query(Vehicle).filter(Vehicle.status.in_(ACTIVE_VEHICLE_STATUSES)).count()
+    vehicle_utilization_pct = round((active_vehicles / total_vehicles) * 100.0, 1) if total_vehicles else 0.0
+
+    total_icu = db.query(func.sum(Hospital.total_icu_beds)).scalar() or 0
+    avail_icu = db.query(func.sum(Hospital.available_icu_beds)).scalar() or 0
+    occupied_icu = max(0, int(total_icu) - int(avail_icu))
+    hospital_icu_occupancy_pct = round((occupied_icu / int(total_icu)) * 100.0, 1) if total_icu else 0.0
 
     return {
         "severity_distribution": [{"name": s[0] or "Unknown", "value": s[1]} for s in severity_counts],
         "category_distribution": [{"name": c[0] or "Unknown", "value": c[1]} for c in category_counts],
         "status_distribution": [{"name": st[0] or "Unknown", "value": st[1]} for st in status_counts],
-        "vehicle_utilization_pct": 57.1,
-        "hospital_icu_occupancy_pct": 74.2,
+        "vehicle_utilization_pct": vehicle_utilization_pct,
+        "hospital_icu_occupancy_pct": hospital_icu_occupancy_pct,
     }
 
 
 @router.get("/export/csv")
-def export_incidents_csv(db: Session = Depends(get_db)):
-    """Export all incident records as a downloadable CSV file."""
-    incidents = db.query(Incident).order_by(Incident.created_at.desc()).all()
+def export_incidents_csv(
+    status: Optional[str] = Query(None, description="Filter by incident status"),
+    severity: Optional[str] = Query(None, description="Filter by incident severity"),
+    db: Session = Depends(get_db),
+):
+    """Export incident records as a downloadable CSV file with optional filters."""
+    query = _apply_incident_filters(db.query(Incident), status, severity)
+    incidents = query.order_by(Incident.created_at.desc()).all()
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -90,3 +136,71 @@ def export_incidents_csv(db: Session = Depends(get_db)):
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename=incidents_export_{int(datetime.utcnow().timestamp())}.csv"}
     )
+
+
+@router.get("/export/json")
+def export_incidents_json(
+    status: Optional[str] = Query(None, description="Filter by incident status"),
+    severity: Optional[str] = Query(None, description="Filter by incident severity"),
+    db: Session = Depends(get_db),
+):
+    """Export incident records as structured JSON with optional filters."""
+    query = _apply_incident_filters(db.query(Incident), status, severity)
+    incidents = query.order_by(Incident.created_at.desc()).all()
+
+    return {
+        "exported_at": datetime.utcnow().isoformat(),
+        "filters": {"status": status, "severity": severity},
+        "count": len(incidents),
+        "incidents": [
+            {
+                "incident_id": inc.incident_id,
+                "category": inc.category,
+                "severity": inc.severity,
+                "urgency_index": round(float(inc.urgency_index or 0.0), 2),
+                "status": inc.status,
+                "landmark": inc.landmark,
+                "latitude": inc.latitude,
+                "longitude": inc.longitude,
+                "witness_name": inc.witness_name,
+                "witness_phone": inc.witness_phone,
+                "vehicles_involved": inc.vehicles_involved,
+                "casualties_count": inc.casualties_count,
+                "reported_by": inc.reported_by,
+                "verified_by": inc.verified_by,
+                "created_at": inc.created_at.isoformat() if inc.created_at else None,
+            }
+            for inc in incidents
+        ],
+    }
+
+
+@router.get("/audit-logs")
+def list_audit_logs(
+    action: Optional[str] = Query(None, description="Filter by audit action name"),
+    limit: int = Query(50, ge=1, le=500, description="Maximum number of logs to return"),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(["SUPER_ADMIN", "CONTROL_ROOM_OPERATOR", "admin"])),
+):
+    """Retrieve immutable system audit log entries (admin/operator only)."""
+    query = db.query(AuditLog)
+    if action:
+        query = query.filter(AuditLog.action == action.strip().upper())
+    logs = query.order_by(AuditLog.timestamp.desc()).limit(limit).all()
+
+    return {
+        "count": len(logs),
+        "logs": [
+            {
+                "id": log.id,
+                "timestamp": log.timestamp.isoformat() if log.timestamp else None,
+                "username": log.username,
+                "role": log.role,
+                "action": log.action,
+                "target_entity": log.target_entity,
+                "details": log.details,
+                "ip_address": log.ip_address,
+            }
+            for log in logs
+        ],
+    }

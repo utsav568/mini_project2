@@ -8,7 +8,8 @@ and Role-Based Access Control (RBAC) dependencies for FastAPI.
 import os
 import hmac
 import hashlib
-from datetime import datetime, timedelta
+import logging
+from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Dict, Any
 
 import jwt
@@ -19,7 +20,12 @@ from sqlalchemy.orm import Session
 from .database import get_db
 from .models import User, AuditLog
 
-SECRET_KEY = os.getenv("ROADSOS_SECRET_KEY", "roadsos-emergency-cad-ecosystem-secret-key-2026")
+logger = logging.getLogger("roadsafety.security")
+
+_DEFAULT_SECRET_KEY = "roadsos-emergency-cad-ecosystem-secret-key-2026"
+SECRET_KEY = os.getenv("ROADSOS_SECRET_KEY", _DEFAULT_SECRET_KEY)
+if SECRET_KEY == _DEFAULT_SECRET_KEY:
+    logger.warning("ROADSOS_SECRET_KEY not set; using default development signing key.")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24  # 24 hours
 PASSWORD_SALT = "roadso_salt_2026_delhi_cad"
@@ -45,11 +51,12 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     """Generate a signed JWT token."""
     to_encode = data.copy()
+    now = datetime.now(timezone.utc)
     if expires_delta:
-        expire = datetime.utcnow() + expires_delta
+        expire = now + expires_delta
     else:
-        expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    to_encode.update({"exp": expire, "iat": datetime.utcnow()})
+        expire = now + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    to_encode.update({"exp": expire, "iat": now})
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
@@ -111,16 +118,20 @@ def record_audit(
     ip_address: str = "127.0.0.1",
 ) -> None:
     """Log an immutable audit action."""
+    if not (username or "").strip() or not (action or "").strip():
+        logger.warning("Skipping audit log entry with empty username or action.")
+        return
     try:
         log = AuditLog(
-            username=username,
-            role=role,
-            action=action,
-            target_entity=target,
+            username=username.strip(),
+            role=(role or "UNKNOWN").strip(),
+            action=action.strip().upper(),
+            target_entity=(target or "SYSTEM").strip(),
             details=details,
             ip_address=ip_address,
         )
         db.add(log)
         db.commit()
     except Exception as exc:
+        logger.warning(f"Failed to persist audit log entry ({action}): {exc}")
         db.rollback()

@@ -15,7 +15,10 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from typing import Optional
+
 from ..database import engine, get_db
+from ..security import require_roles
 from ..models import (
     AIAnalysis,
     AuditLog,
@@ -108,3 +111,49 @@ def get_system_info(request: Request):
         "api_routes_count": route_count,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+
+
+_alert_thresholds = {
+    "low_fuel_pct": 25,
+    "icu_critical_free_beds": 2,
+    "sla_risk_ratio": 0.75,
+    "critical_urgency_min": 7.5,
+}
+
+
+class AlertThresholdsUpdate(BaseModel):
+    low_fuel_pct: Optional[int] = None
+    icu_critical_free_beds: Optional[int] = None
+    sla_risk_ratio: Optional[float] = None
+    critical_urgency_min: Optional[float] = None
+
+
+@router.get("/thresholds")
+def get_alert_thresholds():
+    """Return active operational alert threshold settings."""
+    return dict(_alert_thresholds)
+
+
+@router.patch("/thresholds")
+def update_alert_thresholds(
+    payload: AlertThresholdsUpdate,
+    admin: User = Depends(require_roles(["SUPER_ADMIN", "admin"])),
+):
+    """Update runtime operational alert thresholds (admin only)."""
+    if payload.low_fuel_pct is not None:
+        if not (5 <= payload.low_fuel_pct <= 80):
+            raise HTTPException(status_code=400, detail="low_fuel_pct must be between 5 and 80")
+        _alert_thresholds["low_fuel_pct"] = int(payload.low_fuel_pct)
+    if payload.icu_critical_free_beds is not None:
+        if not (0 <= payload.icu_critical_free_beds <= 20):
+            raise HTTPException(status_code=400, detail="icu_critical_free_beds must be between 0 and 20")
+        _alert_thresholds["icu_critical_free_beds"] = int(payload.icu_critical_free_beds)
+    if payload.sla_risk_ratio is not None:
+        if not (0.2 <= payload.sla_risk_ratio <= 0.99):
+            raise HTTPException(status_code=400, detail="sla_risk_ratio must be in [0.2, 0.99]")
+        _alert_thresholds["sla_risk_ratio"] = round(float(payload.sla_risk_ratio), 2)
+    if payload.critical_urgency_min is not None:
+        if not (5.0 <= payload.critical_urgency_min <= 10.0):
+            raise HTTPException(status_code=400, detail="critical_urgency_min must be in [5.0, 10.0]")
+        _alert_thresholds["critical_urgency_min"] = round(float(payload.critical_urgency_min), 2)
+    return {"success": True, "updated_by": admin.username, "thresholds": dict(_alert_thresholds)}

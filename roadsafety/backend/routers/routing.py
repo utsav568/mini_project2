@@ -91,6 +91,47 @@ def get_nearest_hospital(latitude: float, longitude: float):
     }
 
 
+@router.get("/graph-stats")
+def get_graph_stats():
+    """Return node and edge counts for the active Delhi NCR municipal road graph."""
+    g = _router_engine.graph
+    return {
+        "nodes_count": g.number_of_nodes(),
+        "edges_count": g.number_of_edges(),
+        "density": round(float(g.number_of_edges()) / max(1, g.number_of_nodes()), 2),
+    }
+
+
+@router.get("/node-lookup")
+def lookup_nearest_node(
+    latitude: float = Query(...),
+    longitude: float = Query(...),
+):
+    """Snap given GPS coordinates to the nearest road network intersection node."""
+    _validate_coords(latitude, longitude, "lookup")
+    node_id = _router_engine.find_nearest_node(latitude, longitude)
+    return {
+        "input": {"latitude": latitude, "longitude": longitude},
+        "node_id": node_id,
+        "label": _router_engine.get_node_label(node_id),
+    }
+
+
+@router.get("/speed-profiles")
+def get_vehicle_speed_profiles():
+    """Return supported vehicle types and estimated emergency speed multipliers."""
+    return {
+        "profiles": [
+            {"vehicle_type": "ambulance", "avg_speed_kmh": 45, "priority": "High"},
+            {"vehicle_type": "advanced_life_support", "avg_speed_kmh": 48, "priority": "Critical"},
+            {"vehicle_type": "fire_engine", "avg_speed_kmh": 38, "priority": "High"},
+            {"vehicle_type": "police_car", "avg_speed_kmh": 55, "priority": "High"},
+            {"vehicle_type": "rescue_van", "avg_speed_kmh": 40, "priority": "High"},
+            {"vehicle_type": "medical_helicopter", "avg_speed_kmh": 180, "priority": "Air-Critical"},
+        ]
+    }
+
+
 @router.get("/compare-hospitals")
 def compare_hospital_routes(
     latitude: float = Query(..., description="Incident/ambulance latitude"),

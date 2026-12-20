@@ -77,6 +77,26 @@ def plan_green_corridor(
     return record
 
 
+@router.get("/summary")
+def get_corridors_summary():
+    """Return green corridor counts and total estimated ambulance travel time saved."""
+    items = list(_corridors_store.values())
+    by_status = {"Planned": 0, "Active": 0, "Released": 0}
+    total_saved = 0.0
+    total_signals = 0
+    for c in items:
+        by_status[c["status"]] = by_status.get(c["status"], 0) + 1
+        total_saved += float(c.get("estimated_time_saved_min") or 0.0)
+        if c["status"] == "Active":
+            total_signals += int(c.get("intersections_count") or 0)
+    return {
+        "total_corridors": len(items),
+        "by_status": by_status,
+        "active_preempted_signals": total_signals,
+        "total_estimated_time_saved_min": round(total_saved, 1),
+    }
+
+
 @router.get("")
 def list_corridors(status: Optional[str] = Query(None)):
     """List planned, active, and released green corridors."""

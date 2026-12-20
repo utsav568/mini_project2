@@ -400,6 +400,24 @@ def get_hourly_distribution(db: Session = Depends(get_db)):
     }
 
 
+@router.get("/matrix")
+def get_category_severity_matrix(db: Session = Depends(get_db)):
+    """Return cross-tabulated counts of incidents by category and severity."""
+    matrix = {}
+    for inc in db.query(Incident).all():
+        cat = inc.category or "Unknown"
+        sev = inc.severity or "Unknown"
+        row = matrix.setdefault(cat, {})
+        row[sev] = row.get(sev, 0) + 1
+    return {
+        "categories": len(matrix),
+        "matrix": [
+            {"category": cat, "by_severity": counts, "total": sum(counts.values())}
+            for cat, counts in sorted(matrix.items())
+        ],
+    }
+
+
 @router.get("/audit-logs")
 def list_audit_logs(
     action: Optional[str] = Query(None, description="Filter by audit action name"),

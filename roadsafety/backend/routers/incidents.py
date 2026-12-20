@@ -281,6 +281,34 @@ def get_nearby_incidents(
     }
 
 
+@router.get("/by-landmark")
+def get_incidents_by_landmark(
+    limit: int = Query(15, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    """Aggregate incident counts and average urgency grouped by landmark."""
+    buckets = {}
+    for inc in db.query(Incident).all():
+        key = inc.landmark or "Unknown"
+        if key not in buckets:
+            buckets[key] = {"landmark": key, "count": 0, "urgency_sum": 0.0, "casualties": 0}
+        b = buckets[key]
+        b["count"] += 1
+        b["urgency_sum"] += float(inc.urgency_index or 0.0)
+        b["casualties"] += int(inc.casualties_count or 0)
+    ranked = [
+        {
+            "landmark": b["landmark"],
+            "count": b["count"],
+            "avg_urgency_index": round(b["urgency_sum"] / b["count"], 2),
+            "total_casualties": b["casualties"],
+        }
+        for b in buckets.values()
+    ]
+    ranked.sort(key=lambda item: (item["count"], item["avg_urgency_index"]), reverse=True)
+    return {"count": len(ranked[:limit]), "landmarks": ranked[:limit]}
+
+
 @router.get("/priority-queue")
 def get_priority_queue(
     limit: int = Query(50, ge=1, le=200),

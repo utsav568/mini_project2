@@ -7,7 +7,7 @@ Authentication endpoints: login, citizen registration, profile, and user listing
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from ..database import get_db
-from ..models import User, CitizenProfile, Driver
+from ..models import User, CitizenProfile
 from ..schemas import UserLogin, TokenResponse, UserCreate, UserResponse
 from ..security import (
     verify_password, hash_password, create_access_token,
@@ -52,43 +52,49 @@ def login(payload: UserLogin, db: Session = Depends(get_db)):
 
 @router.post("/register", response_model=TokenResponse)
 def register(payload: UserCreate, db: Session = Depends(get_db)):
-    """Register a new user or citizen account."""
-    existing = db.query(User).filter(User.username == payload.username.strip()).first()
+    """Register a new citizen account with safe role and input validation."""
+    username = payload.username.strip()
+    full_name = payload.full_name.strip()
+    if len(username) < 3:
+        raise HTTPException(status_code=400, detail="Username must be at least 3 characters")
+    if len(payload.password or "") < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+    if not full_name:
+        raise HTTPException(status_code=400, detail="Full name is required")
+
+    requested_role = (payload.role or "CITIZEN").strip().upper()
+    if requested_role != "CITIZEN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Public registration only permits the CITIZEN role",
+        )
+
+    existing = db.query(User).filter(User.username == username).first()
     if existing:
         raise HTTPException(status_code=400, detail="Username already registered")
 
     new_user = User(
-        username=payload.username.strip(),
+        username=username,
         password_hash=hash_password(payload.password),
-        full_name=payload.full_name.strip(),
-        role=payload.role or "CITIZEN",
+        full_name=full_name,
+        role="CITIZEN",
         badge_number=payload.badge_number,
         phone=payload.phone,
-        hospital_id=payload.hospital_id,
-        vehicle_id=payload.vehicle_id,
+        hospital_id=None,
+        vehicle_id=None,
     )
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
 
-    if new_user.role == "CITIZEN":
-        profile = CitizenProfile(
-            user_id=new_user.id,
-            full_name=new_user.full_name,
-            phone=payload.phone or "N/A",
-        )
-        db.add(profile)
-        db.commit()
-    elif "DRIVER" in new_user.role:
-        driver = Driver(
-            user_id=new_user.id,
-            full_name=new_user.full_name,
-            badge_number=payload.badge_number or f"DRV-{new_user.id:03d}",
-            phone=payload.phone or "N/A",
-            assigned_vehicle_id=payload.vehicle_id,
-        )
-        db.add(driver)
-        db.commit()
+    profile = CitizenProfile(
+        user_id=new_user.id,
+        full_name=new_user.full_name,
+        phone=payload.phone or "N/A",
+    )
+    db.add(profile)
+    record_audit(db, new_user.username, new_user.role, "USER_REGISTERED", "AUTH", f"Citizen account '{new_user.username}' registered")
+    db.commit()
 
     token = create_access_token({"sub": new_user.username, "role": new_user.role, "id": new_user.id})
     return {

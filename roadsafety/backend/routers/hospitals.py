@@ -60,6 +60,41 @@ def get_hospitals(db: Session = Depends(get_db)):
     return db.query(Hospital).order_by(Hospital.category, Hospital.name).all()
 
 
+@router.get("/reservations/search")
+def search_bed_reservations(
+    status: Optional[str] = Query(None),
+    bed_type: Optional[str] = Query(None),
+    incident_id: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    """Search bed reservations across all hospitals with optional filters."""
+    query = db.query(BedReservation)
+    if status:
+        query = query.filter(BedReservation.status == status.strip())
+    if bed_type:
+        query = query.filter(BedReservation.bed_type == bed_type.strip())
+    if incident_id:
+        query = query.filter(BedReservation.incident_id == incident_id.strip())
+    items = query.order_by(BedReservation.reserved_at.desc()).limit(limit).all()
+    return {
+        "count": len(items),
+        "reservations": [
+            {
+                "reservation_id": r.reservation_id,
+                "hospital_id": r.hospital_id,
+                "incident_id": r.incident_id,
+                "patient_identifier": r.patient_identifier,
+                "bed_type": r.bed_type,
+                "status": r.status,
+                "patient_handover_status": r.patient_handover_status,
+                "reserved_at": r.reserved_at.isoformat() if r.reserved_at else None,
+            }
+            for r in items
+        ],
+    }
+
+
 @router.get("/alerts")
 def get_hospital_alerts(
     low_icu_threshold: int = Query(2, ge=0, le=20),

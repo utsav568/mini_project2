@@ -105,6 +105,35 @@ def get_nearest_vehicles(
     }
 
 
+@router.get("/alerts/low-fuel")
+def get_low_fuel_alerts(
+    threshold_pct: int = Query(25, ge=5, le=90, description="Fuel threshold percentage"),
+    db: Session = Depends(get_db),
+):
+    """List fleet units whose fuel level is at or below the specified threshold."""
+    vehicles_list = (
+        db.query(Vehicle)
+        .filter(Vehicle.fuel_level_pct <= threshold_pct)
+        .order_by(Vehicle.fuel_level_pct.asc())
+        .all()
+    )
+    return {
+        "threshold_pct": threshold_pct,
+        "count": len(vehicles_list),
+        "alerts": [
+            {
+                "vehicle_id": v.id,
+                "callsign": v.callsign,
+                "vehicle_type": v.vehicle_type,
+                "fuel_level_pct": v.fuel_level_pct,
+                "status": v.status,
+                "station_base": v.station_base,
+            }
+            for v in vehicles_list
+        ],
+    }
+
+
 @router.get("/summary")
 def get_fleet_summary(db: Session = Depends(get_db)):
     """Return fleet counts by status and type, average fuel level, and low-fuel alerts."""

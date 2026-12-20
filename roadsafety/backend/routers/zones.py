@@ -79,6 +79,29 @@ def list_zones():
     return {"count": len(RESPONSE_ZONES), "zones": RESPONSE_ZONES}
 
 
+@router.get("/locate")
+def locate_zone(
+    latitude: float = Query(..., description="Latitude to locate"),
+    longitude: float = Query(..., description="Longitude to locate"),
+):
+    """Determine which response zone covers the given GPS coordinates (or nearest zone)."""
+    if not (-90.0 <= latitude <= 90.0) or not (-180.0 <= longitude <= 180.0):
+        raise HTTPException(status_code=400, detail="Invalid GPS coordinates")
+    ranked = []
+    for z in RESPONSE_ZONES:
+        dist_km = round(_haversine_km(latitude, longitude, z["center_lat"], z["center_lon"]), 2)
+        ranked.append({**z, "distance_km": dist_km, "inside_zone": dist_km <= z["radius_km"]})
+    ranked.sort(key=lambda item: item["distance_km"])
+    nearest = ranked[0]
+    matching = [z for z in ranked if z["inside_zone"]]
+    return {
+        "coordinates": {"latitude": latitude, "longitude": longitude},
+        "inside_any_zone": len(matching) > 0,
+        "matching_zones": matching,
+        "nearest_zone": nearest,
+    }
+
+
 @router.get("/{zone_id}")
 def get_zone(zone_id: str):
     """Retrieve configuration metadata for a specific response zone."""

@@ -62,6 +62,18 @@ def list_dispatches(
     return {"count": len(items), "dispatches": [_serialize_dispatch(d) for d in items]}
 
 
+@router.get("/active")
+def get_active_dispatches(db: Session = Depends(get_db)):
+    """Return currently active dispatches ordered by lowest ETA first."""
+    items = (
+        db.query(Dispatch)
+        .filter(Dispatch.status.in_(ACTIVE_DISPATCH_STATUSES))
+        .order_by(Dispatch.eta_min.asc(), Dispatch.assigned_at.asc())
+        .all()
+    )
+    return {"count": len(items), "dispatches": [_serialize_dispatch(d) for d in items]}
+
+
 @router.get("/{dispatch_id}")
 def get_dispatch_detail(dispatch_id: str, db: Session = Depends(get_db)):
     """Retrieve a single dispatch record with linked vehicle, incident, and hospital."""

@@ -38,6 +38,24 @@ _routing_engine = GraphRoutingEngine(seed=42)
 
 EVIDENCE_DIR = BASE_DIR / "data" / "evidence"
 EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+ALLOWED_EVIDENCE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4", ".mov", ".avi"}
+MAX_EVIDENCE_BYTES = 10 * 1024 * 1024  # 10 MB
+ALLOWED_VERIFY_STATUSES = ("Verified", "Rejected")
+
+
+def sanitize_evidence_filename(raw_filename: Optional[str]) -> str:
+    """Strip directory traversal components and validate allowed file extension."""
+    base_name = Path(raw_filename or "").name
+    if not base_name or base_name in (".", ".."):
+        raise HTTPException(status_code=400, detail="Invalid evidence filename")
+    ext = Path(base_name).suffix.lower()
+    if ext not in ALLOWED_EVIDENCE_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file extension '{ext}'. Allowed: {sorted(ALLOWED_EVIDENCE_EXTENSIONS)}",
+        )
+    safe_stem = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in Path(base_name).stem)[:64]
+    return f"{safe_stem or 'evidence'}{ext}"
 
 
 def generate_incident_id(db: Optional[Session] = None) -> str:
@@ -66,6 +84,11 @@ async def report_incident(
     """
     if not payload.witness_statement or not payload.witness_statement.strip():
         raise HTTPException(status_code=400, detail="Accident statement cannot be empty")
+    if not (-90.0 <= payload.latitude <= 90.0) or not (-180.0 <= payload.longitude <= 180.0):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid GPS coordinates: latitude must be in [-90, 90] and longitude in [-180, 180]",
+        )
 
     # 1. AI Triage Analysis
     triage = _triage_engine.analyze(
@@ -177,10 +200,11 @@ def get_incidents(
     status_filter: Optional[str] = Query(None, alias="status"),
     category_filter: Optional[str] = Query(None, alias="category"),
     search: Optional[str] = None,
-    limit: int = 100,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db)
 ):
-    """List incidents with optional filtering by status, category, or search term."""
+    """List incidents with optional filtering by status, category, search term, and pagination."""
     query = db.query(Incident)
     if status_filter:
         query = query.filter(Incident.status == status_filter)
@@ -193,7 +217,7 @@ def get_incidents(
             (Incident.witness_statement.ilike(s)) |
             (Incident.landmark.ilike(s))
         )
-    return query.order_by(Incident.created_at.desc()).limit(limit).all()
+    return query.order_by(Incident.created_at.desc()).offset(offset).limit(limit).all()
 
 
 @router.get("/{incident_id}")
@@ -228,6 +252,12 @@ async def verify_incident(
     inc = db.query(Incident).filter(Incident.incident_id == incident_id).first()
     if not inc:
         raise HTTPException(status_code=404, detail="Incident not found")
+
+    if payload.status not in ALLOWED_VERIFY_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid verification status '{payload.status}'. Must be one of {ALLOWED_VERIFY_STATUSES}",
+        )
 
     old_status = inc.status
     inc.status = payload.status  # "Verified" or "Rejected"
@@ -316,10 +346,16 @@ async def upload_evidence(
     if not inc:
         raise HTTPException(status_code=404, detail="Incident not found")
 
-    filename = f"{incident_id}_{int(time.time())}_{file.filename}"
+    safe_name = sanitize_evidence_filename(file.filename)
+    content = await file.read()
+    if len(content) == 0:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    if len(content) > MAX_EVIDENCE_BYTES:
+        raise HTTPException(status_code=413, detail="File exceeds maximum allowed size of 10 MB")
+
+    filename = f"{incident_id}_{int(time.time())}_{uuid.uuid4().hex[:6]}_{safe_name}"
     filepath = EVIDENCE_DIR / filename
 
-    content = await file.read()
     with open(filepath, "wb") as f:
         f.write(content)
 
@@ -327,7 +363,7 @@ async def upload_evidence(
         incident_id=incident_id,
         file_name=filename,
         file_path=str(filepath),
-        evidence_type="video" if filename.endswith((".mp4", ".mov", ".avi")) else "photo",
+        evidence_type="video" if filename.lower().endswith((".mp4", ".mov", ".avi")) else "photo",
         visual_tags=visual_tags,
     )
     db.add(evidence)

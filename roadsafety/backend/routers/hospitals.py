@@ -540,6 +540,46 @@ def add_bed_to_inventory(
     }
 
 
+class HospitalBloodBankUpdate(BaseModel):
+    blood_bank_status: str
+
+
+@router.patch("/{hospital_id}/blood-bank")
+async def update_blood_bank_status(
+    hospital_id: int,
+    payload: HospitalBloodBankUpdate,
+    db: Session = Depends(get_db),
+    user = Depends(get_current_user),
+):
+    """Update a hospital's live blood bank inventory status and broadcast to ecosystem."""
+    hosp = db.query(Hospital).filter(Hospital.id == hospital_id).first()
+    if not hosp:
+        raise HTTPException(status_code=404, detail="Hospital not found")
+    status_text = (payload.blood_bank_status or "").strip()
+    if not status_text:
+        raise HTTPException(status_code=400, detail="blood_bank_status cannot be empty")
+    if len(status_text) > 256:
+        raise HTTPException(status_code=400, detail="blood_bank_status exceeds 256 characters")
+
+    hosp.blood_bank_status = status_text
+    record_audit(db, user.username, user.role, "UPDATE_BLOOD_BANK", hosp.name, status_text)
+    db.commit()
+    db.refresh(hosp)
+
+    await ws_manager.broadcast("HOSPITAL_BLOOD_BANK_UPDATED", {
+        "hospital_id": hosp.id,
+        "name": hosp.name,
+        "blood_bank_status": hosp.blood_bank_status,
+        "updated_by": user.username,
+    })
+    return {
+        "success": True,
+        "hospital_id": hosp.id,
+        "name": hosp.name,
+        "blood_bank_status": hosp.blood_bank_status,
+    }
+
+
 @router.get("/{hospital_id}/reservations")
 def get_hospital_reservations(hospital_id: int, db: Session = Depends(get_db)):
     """Retrieve all active bed reservations for this hospital."""

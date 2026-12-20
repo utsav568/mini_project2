@@ -4,7 +4,9 @@ roadsafety/backend/routers/auth.py
 Authentication endpoints: login, citizen registration, profile, and user listing.
 """
 
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import User, CitizenProfile
@@ -15,6 +17,22 @@ from ..security import (
 )
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class CitizenProfileUpdate(BaseModel):
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+    emergency_contact: Optional[str] = None
+    language_preference: Optional[str] = None
+
+
+class UserActiveToggle(BaseModel):
+    is_active: bool
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -124,6 +142,126 @@ def get_current_user_profile(user: User = Depends(get_current_user)):
         "phone": user.phone,
         "hospital_id": user.hospital_id,
         "vehicle_id": user.vehicle_id,
+    }
+
+
+@router.post("/change-password")
+def change_password(
+    payload: PasswordChangeRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Change the currently authenticated user's password."""
+    if not verify_password(payload.current_password or "", user.password_hash):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    if len(payload.new_password or "") < 6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
+    if payload.new_password == payload.current_password:
+        raise HTTPException(status_code=400, detail="New password must differ from current password")
+
+    user.password_hash = hash_password(payload.new_password)
+    record_audit(db, user.username, user.role, "PASSWORD_CHANGED", user.username, "User updated password")
+    db.commit()
+    return {"success": True, "username": user.username}
+
+
+@router.get("/profile")
+def get_citizen_profile(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Retrieve citizen profile preferences (creates default profile if absent)."""
+    profile = db.query(CitizenProfile).filter(CitizenProfile.user_id == user.id).first()
+    if not profile:
+        return {
+            "user_id": user.id,
+            "full_name": user.full_name,
+            "phone": user.phone or "N/A",
+            "emergency_contact": None,
+            "language_preference": "en",
+        }
+    return {
+        "user_id": user.id,
+        "full_name": profile.full_name,
+        "phone": profile.phone,
+        "emergency_contact": profile.emergency_contact,
+        "language_preference": profile.language_preference,
+    }
+
+
+@router.patch("/profile")
+def update_citizen_profile(
+    payload: CitizenProfileUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Update citizen contact details, emergency contact, and language preference."""
+    profile = db.query(CitizenProfile).filter(CitizenProfile.user_id == user.id).first()
+    if not profile:
+        profile = CitizenProfile(
+            user_id=user.id,
+            full_name=user.full_name,
+            phone=user.phone or "N/A",
+            language_preference="en",
+        )
+        db.add(profile)
+
+    if payload.full_name is not None:
+        cleaned = payload.full_name.strip()
+        if not cleaned:
+            raise HTTPException(status_code=400, detail="full_name cannot be empty")
+        profile.full_name = cleaned
+        user.full_name = cleaned
+    if payload.phone is not None:
+        profile.phone = payload.phone.strip() or "N/A"
+        user.phone = profile.phone
+    if payload.emergency_contact is not None:
+        profile.emergency_contact = payload.emergency_contact.strip() or None
+    if payload.language_preference is not None:
+        lang = payload.language_preference.strip().lower()
+        if lang not in ("en", "hi"):
+            raise HTTPException(status_code=400, detail="language_preference must be 'en' or 'hi'")
+        profile.language_preference = lang
+
+    record_audit(db, user.username, user.role, "PROFILE_UPDATED", user.username, f"lang={profile.language_preference}")
+    db.commit()
+    db.refresh(profile)
+    return {
+        "success": True,
+        "user_id": user.id,
+        "full_name": profile.full_name,
+        "phone": profile.phone,
+        "emergency_contact": profile.emergency_contact,
+        "language_preference": profile.language_preference,
+    }
+
+
+@router.patch("/users/{user_id}/status")
+def set_user_active_status(
+    user_id: int,
+    payload: UserActiveToggle,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles(["SUPER_ADMIN", "admin"])),
+):
+    """Activate or deactivate a user account (admin only)."""
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.id == admin.id and not payload.is_active:
+        raise HTTPException(status_code=400, detail="Admins cannot deactivate their own account")
+
+    target.is_active = bool(payload.is_active)
+    record_audit(
+        db, admin.username, admin.role, "SET_USER_ACTIVE", target.username,
+        f"is_active={target.is_active}"
+    )
+    db.commit()
+    db.refresh(target)
+    return {
+        "success": True,
+        "user_id": target.id,
+        "username": target.username,
+        "is_active": target.is_active,
     }
 
 

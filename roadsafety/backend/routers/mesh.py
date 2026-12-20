@@ -208,6 +208,65 @@ def get_mesh_summary(db: Session = Depends(get_db)):
     }
 
 
+class MeshNodeFirmwareUpdate(BaseModel):
+    firmware_version: str
+
+
+@router.patch("/nodes/{node_id}/firmware")
+def update_mesh_node_firmware(
+    node_id: str,
+    payload: MeshNodeFirmwareUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(["SUPER_ADMIN", "CONTROL_ROOM_OPERATOR", "admin"])),
+):
+    """Update firmware version metadata for a V2X mesh node."""
+    node = db.query(V2XMeshNode).filter(V2XMeshNode.node_id == node_id).first()
+    if not node:
+        raise HTTPException(status_code=404, detail="Mesh node not found")
+    fw = (payload.firmware_version or "").strip()
+    if not fw:
+        raise HTTPException(status_code=400, detail="firmware_version cannot be empty")
+    node.firmware_version = fw
+    record_audit(db, user.username, user.role, "UPDATE_MESH_FIRMWARE", node.node_id, fw)
+    db.commit()
+    db.refresh(node)
+    return {"success": True, "node_id": node.node_id, "firmware_version": node.firmware_version}
+
+
+@router.delete("/nodes/{node_id}")
+def delete_mesh_node(
+    node_id: str,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles(["SUPER_ADMIN", "admin"])),
+):
+    """Remove a decommissioned (Offline) V2X mesh node."""
+    node = db.query(V2XMeshNode).filter(V2XMeshNode.node_id == node_id).first()
+    if not node:
+        raise HTTPException(status_code=404, detail="Mesh node not found")
+    if node.status == "Online":
+        raise HTTPException(status_code=400, detail="Cannot delete an Online mesh node; mark it Offline first")
+    db.delete(node)
+    record_audit(db, admin.username, admin.role, "DELETE_MESH_NODE", node_id, "removed")
+    db.commit()
+    return {"success": True, "deleted_node_id": node_id}
+
+
+@router.get("/failures")
+def list_relay_failures(
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    """Retrieve V2X relay logs that did not finish with DELIVERED status."""
+    logs = (
+        db.query(V2XRelayLog)
+        .filter(V2XRelayLog.final_status != "DELIVERED")
+        .order_by(V2XRelayLog.timestamp.desc())
+        .limit(limit)
+        .all()
+    )
+    return {"count": len(logs), "failures": logs}
+
+
 @router.get("/logs")
 def list_relay_logs(
     limit: int = Query(50, ge=1, le=200, description="Maximum number of relay logs to return"),

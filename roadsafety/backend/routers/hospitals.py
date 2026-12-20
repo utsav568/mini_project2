@@ -60,6 +60,33 @@ def get_hospitals(db: Session = Depends(get_db)):
     return db.query(Hospital).order_by(Hospital.category, Hospital.name).all()
 
 
+@router.get("/alerts")
+def get_hospital_alerts(
+    low_icu_threshold: int = Query(2, ge=0, le=20),
+    db: Session = Depends(get_db),
+):
+    """List hospitals on Diversion, Surge Capacity, or critically low ICU bed stock."""
+    alerts = []
+    for h in db.query(Hospital).all():
+        reasons = []
+        if h.status == "Diversion":
+            reasons.append("Diversion")
+        elif h.status == "Surge Capacity":
+            reasons.append("Surge Capacity")
+        if int(h.available_icu_beds or 0) <= low_icu_threshold:
+            reasons.append("Low ICU Beds")
+        if reasons:
+            alerts.append({
+                "hospital_id": h.id,
+                "name": h.name,
+                "status": h.status,
+                "available_icu_beds": h.available_icu_beds,
+                "total_icu_beds": h.total_icu_beds,
+                "reasons": reasons,
+            })
+    return {"low_icu_threshold": low_icu_threshold, "count": len(alerts), "alerts": alerts}
+
+
 @router.get("/summary")
 def get_hospitals_summary(db: Session = Depends(get_db)):
     """Return aggregated regional trauma center capacity and operational status counts."""

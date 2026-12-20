@@ -106,3 +106,34 @@ def locate_zone(
 def get_zone(zone_id: str):
     """Retrieve configuration metadata for a specific response zone."""
     return _get_zone_or_404(zone_id)
+
+
+@router.get("/{zone_id}/coverage")
+def get_zone_coverage(zone_id: str, db: Session = Depends(get_db)):
+    """Compute active incidents, available vehicles, and hospitals inside a response zone."""
+    z = _get_zone_or_404(zone_id)
+    lat_c, lon_c, rad = z["center_lat"], z["center_lon"], z["radius_km"]
+
+    active_incidents = [
+        inc for inc in db.query(Incident).filter(~Incident.status.in_(["Resolved", "Cancelled", "Rejected"])).all()
+        if _haversine_km(lat_c, lon_c, inc.latitude, inc.longitude) <= rad
+    ]
+    fleet_in_zone = [
+        v for v in db.query(Vehicle).all()
+        if _haversine_km(lat_c, lon_c, v.current_lat, v.current_lon) <= rad
+    ]
+    available_in_zone = [v for v in fleet_in_zone if v.status == "Available"]
+    hospitals_in_zone = [
+        h for h in db.query(Hospital).all()
+        if _haversine_km(lat_c, lon_c, h.latitude, h.longitude) <= rad
+    ]
+
+    return {
+        "zone": z,
+        "active_incidents_count": len(active_incidents),
+        "total_vehicles_in_zone": len(fleet_in_zone),
+        "available_vehicles_in_zone": len(available_in_zone),
+        "hospitals_in_zone": len(hospitals_in_zone),
+        "icu_beds_available": sum(int(h.available_icu_beds or 0) for h in hospitals_in_zone if h.status != "Diversion"),
+        "coverage_status": "Adequate" if len(available_in_zone) >= len(active_incidents) else "Strained",
+    }

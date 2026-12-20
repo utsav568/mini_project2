@@ -281,6 +281,50 @@ def get_nearby_incidents(
     }
 
 
+class BulkIncidentStatusUpdate(BaseModel):
+    incident_ids: List[str]
+    status: str
+    notes: Optional[str] = "Bulk status update by operator"
+
+
+@router.post("/bulk-status")
+def bulk_update_incident_status(
+    payload: BulkIncidentStatusUpdate,
+    db: Session = Depends(get_db),
+    user = Depends(require_roles(["CONTROL_ROOM_OPERATOR", "admin", "dispatcher"])),
+):
+    """Apply a status transition across up to 50 incidents in one batch."""
+    if not payload.incident_ids:
+        raise HTTPException(status_code=400, detail="incident_ids cannot be empty")
+    if len(payload.incident_ids) > 50:
+        raise HTTPException(status_code=400, detail="Maximum 50 incidents per bulk update")
+    target_status = (payload.status or "").strip()
+    if not target_status:
+        raise HTTPException(status_code=400, detail="status is required")
+
+    updated = []
+    missing = []
+    for inc_id in payload.incident_ids:
+        inc = db.query(Incident).filter(Incident.incident_id == inc_id).first()
+        if not inc:
+            missing.append(inc_id)
+            continue
+        old_status = inc.status
+        inc.status = target_status
+        db.add(IncidentHistory(
+            incident_id=inc_id,
+            status_from=old_status,
+            status_to=target_status,
+            changed_by=user.username,
+            notes=payload.notes,
+        ))
+        updated.append(inc_id)
+
+    record_audit(db, user.username, user.role, "BULK_INCIDENT_STATUS", target_status, f"updated={len(updated)}")
+    db.commit()
+    return {"success": True, "updated_count": len(updated), "updated": updated, "missing": missing}
+
+
 @router.get("/by-landmark")
 def get_incidents_by_landmark(
     limit: int = Query(15, ge=1, le=100),

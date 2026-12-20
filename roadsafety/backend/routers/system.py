@@ -5,10 +5,13 @@ System liveness/readiness probes, database table diagnostics, runtime metadata,
 and configurable alert threshold settings.
 """
 
+import platform
+import sys
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -89,4 +92,19 @@ def get_database_stats(db: Session = Depends(get_db)):
         "total_tables": len(counts),
         "total_rows": sum(counts.values()),
         "tables": counts,
+    }
+
+
+@router.get("/info")
+def get_system_info(request: Request):
+    """Return service version, runtime details, and registered API route count."""
+    route_count = len([r for r in request.app.routes if getattr(r, "path", "").startswith("/api/")])
+    return {
+        "service": "GuardianNodes RoadSoS Central API",
+        "version": request.app.version,
+        "python_version": sys.version.split()[0],
+        "platform": platform.system(),
+        "database_engine": engine.name,
+        "api_routes_count": route_count,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }

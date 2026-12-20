@@ -5,9 +5,11 @@ Routing and nearest-facility locator endpoints using the Delhi NCR Road Network 
 """
 
 import math
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+from ..database import get_db, BASE_DIR
+from ..models import Hospital
 from ..schemas import RouteRequest, RouteResponse
-from ..database import BASE_DIR
 
 import sys
 if str(BASE_DIR) not in sys.path:
@@ -86,4 +88,48 @@ def get_nearest_hospital(latitude: float, longitude: float):
         "hospital": hosp_data,
         "eta_min": eta,
         "route_nodes": route_nodes,
+    }
+
+
+@router.get("/compare-hospitals")
+def compare_hospital_routes(
+    latitude: float = Query(..., description="Incident/ambulance latitude"),
+    longitude: float = Query(..., description="Incident/ambulance longitude"),
+    vehicle_type: str = Query("ambulance", description="Vehicle type for speed profile"),
+    include_diversion: bool = Query(False, description="Include hospitals currently on Diversion"),
+    db: Session = Depends(get_db),
+):
+    """Compare road-network routes, distances, and ETAs to all regional hospitals."""
+    _validate_coords(latitude, longitude, "origin")
+    src_node = _router_engine.find_nearest_node(latitude, longitude)
+
+    hospitals_list = db.query(Hospital).all()
+    options = []
+    for h in hospitals_list:
+        if not include_diversion and h.status == "Diversion":
+            continue
+        tgt_node = _router_engine.find_nearest_node(h.latitude, h.longitude)
+        route_res = _router_engine.route(
+            source_node=src_node,
+            target_node=tgt_node,
+            vehicle_type=vehicle_type or "ambulance",
+        )
+        coords = [[lat, lon] for lat, lon in route_res.path_coords]
+        options.append({
+            "hospital_id": h.id,
+            "name": h.name,
+            "status": h.status,
+            "available_icu_beds": h.available_icu_beds,
+            "available_general_beds": h.available_general_beds,
+            "total_distance_km": _path_distance_km(coords),
+            "estimated_time_min": route_res.estimated_time_min,
+            "path_nodes_count": len(route_res.path),
+        })
+
+    options.sort(key=lambda item: (item["estimated_time_min"], item["total_distance_km"]))
+    return {
+        "origin": {"latitude": latitude, "longitude": longitude, "snapped_node": src_node},
+        "vehicle_type": vehicle_type,
+        "count": len(options),
+        "options": options,
     }

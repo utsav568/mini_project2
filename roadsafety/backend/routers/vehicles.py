@@ -5,7 +5,9 @@ Fleet management, vehicle dispatching, duplicate prevention, driver workflows,
 and live GPS telemetry updates.
 """
 
-import time
+import math
+import secrets
+import uuid
 from datetime import datetime
 from typing import List, Optional
 
@@ -21,8 +23,38 @@ from ..websocket_manager import ws_manager
 router = APIRouter(prefix="/api/vehicles", tags=["Vehicles & Fleet"])
 
 
-def generate_dispatch_id() -> str:
-    return f"DSP-{datetime.utcnow().strftime('%Y%m%d')}-{int(time.time() % 10000):04d}"
+FINALIZED_DISPATCH_STATUSES = ("Completed", "Cancelled", "Rejected")
+
+
+def generate_dispatch_id(db: Optional[Session] = None) -> str:
+    today = datetime.utcnow().strftime("%Y%m%d")
+    for _ in range(20):
+        rand_code = secrets.randbelow(90000) + 10000
+        candidate = f"DSP-{today}-{rand_code}"
+        if db is None or not db.query(Dispatch).filter(Dispatch.dispatch_id == candidate).first():
+            return candidate
+    return f"DSP-{today}-{uuid.uuid4().hex[:6].upper()}"
+
+
+def _estimate_distance_and_eta(lat1: float, lon1: float, lat2: float, lon2: float, speed_kmh: float = 40.0):
+    """Estimate straight-line adjusted road distance (km) and ETA (min) between coordinates."""
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    straight_km = 2 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+    road_km = round(max(0.3, straight_km * 1.3), 2)
+    eta_min = round(max(1.0, (road_km / max(10.0, speed_kmh)) * 60.0), 1)
+    return road_km, eta_min
+
+
+def _validate_coordinates(latitude: float, longitude: float) -> None:
+    if not (-90.0 <= latitude <= 90.0) or not (-180.0 <= longitude <= 180.0):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid GPS coordinates: latitude must be in [-90, 90] and longitude in [-180, 180]",
+        )
 
 
 @router.get("", response_model=List[VehicleResponse])
@@ -58,7 +90,10 @@ async def dispatch_vehicle_to_incident(
     if inc.status in ("Resolved", "Cancelled", "Rejected"):
         raise HTTPException(status_code=400, detail=f"Cannot dispatch: Incident is '{inc.status}'")
 
-    dsp_id = generate_dispatch_id()
+    dsp_id = generate_dispatch_id(db)
+    est_distance_km, est_eta_min = _estimate_distance_and_eta(
+        veh.current_lat, veh.current_lon, inc.latitude, inc.longitude
+    )
     dispatch = Dispatch(
         dispatch_id=dsp_id,
         incident_id=payload.incident_id,
@@ -66,10 +101,10 @@ async def dispatch_vehicle_to_incident(
         driver_id=veh.active_driver_id,
         assigned_by=user.username,
         status="En Route",
-        route_time_min=8.5,
-        route_distance_km=4.2,
+        route_time_min=est_eta_min,
+        route_distance_km=est_distance_km,
         destination_hospital_id=payload.destination_hospital_id,
-        eta_min=8.5,
+        eta_min=est_eta_min,
         dispatch_notes=payload.notes,
         en_route_at=datetime.utcnow(),
     )
@@ -251,6 +286,7 @@ async def update_driver_gps(
     user = Depends(get_current_user)
 ):
     """Update driver and vehicle live GPS position during active shifts."""
+    _validate_coordinates(payload.latitude, payload.longitude)
     driver = db.query(Driver).filter(Driver.user_id == user.id).first()
     veh_id = driver.assigned_vehicle_id if driver else user.vehicle_id
 
@@ -299,6 +335,12 @@ async def cancel_dispatch(
     dsp = db.query(Dispatch).filter(Dispatch.dispatch_id == dispatch_id).first()
     if not dsp:
         raise HTTPException(status_code=404, detail="Dispatch not found")
+
+    if dsp.status in FINALIZED_DISPATCH_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot cancel dispatch already in state '{dsp.status}'",
+        )
 
     dsp.status = "Cancelled"
     dsp.completed_at = datetime.utcnow()

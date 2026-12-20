@@ -1,0 +1,97 @@
+"""
+roadsafety/backend/routers/drivers.py
+=====================================
+Driver roster, duty status, vehicle assignment, and performance endpoints
+built on top of the Driver ORM model.
+"""
+
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from ..database import get_db
+from ..models import Dispatch, Driver, User, Vehicle
+from ..security import record_audit, require_roles
+
+router = APIRouter(prefix="/api/drivers", tags=["Drivers & Crew"])
+
+ALLOWED_DUTY_STATUSES = ("Available", "Busy", "Off Duty")
+
+
+class DriverCreate(BaseModel):
+    user_id: int
+    full_name: str
+    badge_number: str
+    phone: str
+    assigned_vehicle_id: Optional[int] = None
+    duty_status: Optional[str] = "Available"
+
+
+def _serialize_driver(d: Driver) -> dict:
+    return {
+        "id": d.id,
+        "user_id": d.user_id,
+        "full_name": d.full_name,
+        "badge_number": d.badge_number,
+        "phone": d.phone,
+        "assigned_vehicle_id": d.assigned_vehicle_id,
+        "duty_status": d.duty_status,
+        "current_lat": d.current_lat,
+        "current_lon": d.current_lon,
+        "last_gps_update": d.last_gps_update.isoformat() if d.last_gps_update else None,
+    }
+
+
+@router.get("")
+def list_drivers(
+    duty_status: Optional[str] = Query(None, description="Filter by duty status"),
+    db: Session = Depends(get_db),
+):
+    """List registered emergency vehicle drivers with optional duty status filter."""
+    query = db.query(Driver)
+    if duty_status:
+        query = query.filter(Driver.duty_status == duty_status.strip())
+    drivers = query.order_by(Driver.id).all()
+    return {"count": len(drivers), "drivers": [_serialize_driver(d) for d in drivers]}
+
+
+@router.post("")
+def register_driver(
+    payload: DriverCreate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles(["SUPER_ADMIN", "CONTROL_ROOM_OPERATOR", "admin"])),
+):
+    """Register a driver profile linked to an existing user account."""
+    target_user = db.query(User).filter(User.id == payload.user_id).first()
+    if not target_user:
+        raise HTTPException(status_code=404, detail="Linked user not found")
+    if db.query(Driver).filter(Driver.user_id == payload.user_id).first():
+        raise HTTPException(status_code=400, detail="Driver profile already exists for this user")
+    duty = (payload.duty_status or "Available").strip()
+    if duty not in ALLOWED_DUTY_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid duty_status '{duty}'. Must be one of {ALLOWED_DUTY_STATUSES}",
+        )
+    if payload.assigned_vehicle_id is not None:
+        veh = db.query(Vehicle).filter(Vehicle.id == payload.assigned_vehicle_id).first()
+        if not veh:
+            raise HTTPException(status_code=404, detail="Assigned vehicle not found")
+
+    driver = Driver(
+        user_id=payload.user_id,
+        full_name=payload.full_name.strip(),
+        badge_number=payload.badge_number.strip(),
+        phone=payload.phone.strip(),
+        assigned_vehicle_id=payload.assigned_vehicle_id,
+        duty_status=duty,
+        last_gps_update=datetime.now(timezone.utc).replace(tzinfo=None),
+    )
+    db.add(driver)
+    record_audit(db, admin.username, admin.role, "REGISTER_DRIVER", driver.badge_number, driver.full_name)
+    db.commit()
+    db.refresh(driver)
+    return _serialize_driver(driver)

@@ -22,7 +22,7 @@ from .websocket_manager import ws_manager
 
 from .routers import (
     auth, incidents, vehicles, hospitals,
-    ai, routing, mesh, analytics, notifications, drivers, dispatches, evidence
+    ai, routing, mesh, analytics, notifications, drivers, dispatches, evidence, corridors
 )
 
 logger = logging.getLogger("roadsafety.backend")
@@ -56,6 +56,7 @@ app.include_router(notifications.router)
 app.include_router(drivers.router)
 app.include_router(dispatches.router)
 app.include_router(evidence.router)
+app.include_router(corridors.router)
 
 # Mount evidence static files
 evidence_dir = DATA_DIR / "evidence"

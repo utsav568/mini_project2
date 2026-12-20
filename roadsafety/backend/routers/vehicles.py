@@ -265,6 +265,42 @@ def refuel_vehicle(
     }
 
 
+@router.get("/{vehicle_id}/dispatches")
+def get_vehicle_dispatches(
+    vehicle_id: int,
+    limit: int = Query(30, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    """Retrieve historical dispatch assignments for a specific vehicle."""
+    veh = db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
+    if not veh:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+    records = (
+        db.query(Dispatch)
+        .filter(Dispatch.vehicle_id == vehicle_id)
+        .order_by(Dispatch.assigned_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return {
+        "vehicle_id": veh.id,
+        "callsign": veh.callsign,
+        "count": len(records),
+        "dispatches": [
+            {
+                "dispatch_id": d.dispatch_id,
+                "incident_id": d.incident_id,
+                "status": d.status,
+                "route_distance_km": d.route_distance_km,
+                "eta_min": d.eta_min,
+                "assigned_at": d.assigned_at.isoformat() if d.assigned_at else None,
+                "completed_at": d.completed_at.isoformat() if d.completed_at else None,
+            }
+            for d in records
+        ],
+    }
+
+
 @router.get("", response_model=List[VehicleResponse])
 def get_fleet(db: Session = Depends(get_db)):
     """Retrieve all emergency response fleet units with live availability."""

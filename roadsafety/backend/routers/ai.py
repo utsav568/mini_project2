@@ -4,7 +4,9 @@ roadsafety/backend/routers/ai.py
 AI Triage intelligence endpoints reusing the Zero-Shot NLP and heuristic engine.
 """
 
+from typing import List
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 from ..schemas import AIAnalyzeRequest, AIAnalysisResponse
 from ..database import BASE_DIR
 
@@ -18,6 +20,46 @@ router = APIRouter(prefix="/api/ai", tags=["AI Intelligence Engine"])
 _triage_engine = IntelligentTriageEngine()
 
 FIRE_KEYWORDS = ("fire", "burning", "flame", "flames", "explosion", "engulfed", "blast")
+
+
+class AIBatchAnalyzeRequest(BaseModel):
+    items: List[AIAnalyzeRequest]
+
+
+@router.get("/rubric")
+def get_triage_rubric():
+    """Expose AI triage severity tiers, fire detection keywords, and SLA defaults."""
+    return {
+        "fire_keywords": list(FIRE_KEYWORDS),
+        "severity_tiers": [
+            {"severity": "Critical", "urgency_range": "8.0 - 10.0", "default_sla_min": 8.0},
+            {"severity": "Severe", "urgency_range": "6.5 - 7.99", "default_sla_min": 12.0},
+            {"severity": "Moderate", "urgency_range": "4.0 - 6.49", "default_sla_min": 15.0},
+            {"severity": "Minor", "urgency_range": "1.0 - 3.99", "default_sla_min": 25.0},
+        ],
+        "max_batch_size": 25,
+    }
+
+
+@router.post("/batch-analyze")
+def batch_analyze_incidents(payload: AIBatchAnalyzeRequest):
+    """Run on-demand AI triage across a batch of up to 25 incident statements."""
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="Batch items list cannot be empty")
+    if len(payload.items) > 25:
+        raise HTTPException(status_code=400, detail="Batch size cannot exceed 25 statements")
+
+    results = []
+    for idx, item in enumerate(payload.items):
+        analysis = analyze_incident_text(item)
+        results.append({"index": idx, **analysis})
+
+    high_priority = sum(1 for r in results if r["urgency_index"] >= 7.0)
+    return {
+        "count": len(results),
+        "high_priority_count": high_priority,
+        "results": results,
+    }
 
 
 @router.post("/analyze", response_model=AIAnalysisResponse)

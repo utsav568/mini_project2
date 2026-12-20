@@ -386,6 +386,20 @@ def get_fleet_performance(db: Session = Depends(get_db)):
     return {"count": len(leaderboard), "fleet": leaderboard}
 
 
+@router.get("/hourly")
+def get_hourly_distribution(db: Session = Depends(get_db)):
+    """Aggregate incident counts across the 24 hours of the day to surface peak periods."""
+    buckets = {h: 0 for h in range(24)}
+    for inc in db.query(Incident).all():
+        if inc.created_at:
+            buckets[int(inc.created_at.hour)] += 1
+    peak_hour = max(buckets, key=lambda h: buckets[h]) if any(buckets.values()) else None
+    return {
+        "peak_hour": peak_hour,
+        "series": [{"hour": h, "count": buckets[h]} for h in range(24)],
+    }
+
+
 @router.get("/audit-logs")
 def list_audit_logs(
     action: Optional[str] = Query(None, description="Filter by audit action name"),

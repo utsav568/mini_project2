@@ -11,7 +11,9 @@ import logging
 from datetime import datetime
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 from .database import engine, Base, SessionLocal, DATA_DIR, BASE_DIR
 from .models import User, Hospital, Vehicle, V2XMeshNode, Incident, AIAnalysis
@@ -81,14 +83,47 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
 
 @app.get("/api/health")
 def health_check():
-    """Health check endpoint for production monitors and load balancers."""
-    return {
-        "status": "healthy",
-        "service": "GuardianNodes RoadSoS Central API",
-        "version": "2.5.0",
-        "timestamp": datetime.utcnow().isoformat(),
-        "database": engine.name,
-    }
+    """Health check endpoint with live database connectivity and operational summary."""
+    db = SessionLocal()
+    try:
+        db.execute(text("SELECT 1"))
+        incidents_total = db.query(Incident).count()
+        incidents_active = db.query(Incident).filter(
+            ~Incident.status.in_(["Resolved", "Cancelled", "Rejected"])
+        ).count()
+        vehicles_available = db.query(Vehicle).filter(Vehicle.status == "Available").count()
+        hospitals_count = db.query(Hospital).count()
+        return {
+            "status": "healthy",
+            "service": "GuardianNodes RoadSoS Central API",
+            "version": "2.5.0",
+            "timestamp": datetime.utcnow().isoformat(),
+            "database": engine.name,
+            "database_connected": True,
+            "ws_connections": len(ws_manager.active_connections),
+            "counts": {
+                "incidents_total": incidents_total,
+                "incidents_active": incidents_active,
+                "vehicles_available": vehicles_available,
+                "hospitals": hospitals_count,
+            },
+        }
+    except Exception as exc:
+        logger.error(f"Health check failed: {exc}")
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "degraded",
+                "service": "GuardianNodes RoadSoS Central API",
+                "version": "2.5.0",
+                "timestamp": datetime.utcnow().isoformat(),
+                "database": engine.name,
+                "database_connected": False,
+                "error": str(exc),
+            },
+        )
+    finally:
+        db.close()
 
 
 # Mount built React frontend if dist directory exists (mounted last to avoid shadowing API & WebSocket routes)

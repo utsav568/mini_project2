@@ -25,6 +25,13 @@ router = APIRouter(prefix="/api/vehicles", tags=["Vehicles & Fleet"])
 
 
 FINALIZED_DISPATCH_STATUSES = ("Completed", "Cancelled", "Rejected")
+ALLOWED_MAINTENANCE_STATUSES = ("Available", "Out of Service")
+
+
+class VehicleStatusUpdate(BaseModel):
+    status: Optional[str] = None  # Available or Out of Service
+    fuel_level_pct: Optional[int] = None
+    station_base: Optional[str] = None
 
 
 def generate_dispatch_id(db: Optional[Session] = None) -> str:
@@ -161,6 +168,69 @@ def get_vehicle_location_history(
             }
             for p in points
         ],
+    }
+
+
+@router.patch("/{vehicle_id}/status")
+async def update_vehicle_status(
+    vehicle_id: int,
+    payload: VehicleStatusUpdate,
+    db: Session = Depends(get_db),
+    user = Depends(require_roles(["CONTROL_ROOM_OPERATOR", "admin", "dispatcher"])),
+):
+    """Update vehicle fuel level, station base, or maintenance status (guards active dispatches)."""
+    veh = db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
+    if not veh:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+
+    if payload.status is None and payload.fuel_level_pct is None and payload.station_base is None:
+        raise HTTPException(status_code=400, detail="Provide at least one field to update")
+
+    if payload.status is not None:
+        if payload.status not in ALLOWED_MAINTENANCE_STATUSES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid status '{payload.status}'. Must be one of {ALLOWED_MAINTENANCE_STATUSES}",
+            )
+        if payload.status == "Out of Service" and veh.active_incident_id:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot mark {veh.callsign} Out of Service while assigned to {veh.active_incident_id}",
+            )
+        veh.status = payload.status
+
+    if payload.fuel_level_pct is not None:
+        if not (0 <= payload.fuel_level_pct <= 100):
+            raise HTTPException(status_code=400, detail="fuel_level_pct must be between 0 and 100")
+        veh.fuel_level_pct = int(payload.fuel_level_pct)
+
+    if payload.station_base is not None:
+        cleaned = payload.station_base.strip()
+        if not cleaned:
+            raise HTTPException(status_code=400, detail="station_base cannot be empty")
+        veh.station_base = cleaned
+
+    record_audit(
+        db, user.username, user.role, "UPDATE_VEHICLE_STATUS", veh.callsign,
+        f"status={veh.status}, fuel={veh.fuel_level_pct}%"
+    )
+    db.commit()
+    db.refresh(veh)
+
+    await ws_manager.broadcast("VEHICLE_STATUS_UPDATED", {
+        "vehicle_id": veh.id,
+        "callsign": veh.callsign,
+        "status": veh.status,
+        "fuel_level_pct": veh.fuel_level_pct,
+        "station_base": veh.station_base,
+    })
+    return {
+        "success": True,
+        "vehicle_id": veh.id,
+        "callsign": veh.callsign,
+        "status": veh.status,
+        "fuel_level_pct": veh.fuel_level_pct,
+        "station_base": veh.station_base,
     }
 
 

@@ -103,12 +103,23 @@ Double-click:
 - `POST /api/vehicles/driver/action`: Driver state transitions.
 - `POST /api/vehicles/driver/gps`: Live driver telemetry updates.
 - `GET /api/hospitals`: Regional trauma center live bed capacities.
+- `GET /api/hospitals/summary`: Aggregated regional ICU/general bed capacity, occupancy %, and status counts.
 - `POST /api/hospitals/reserve`: Transactional bed reservations with collision-safe IDs.
 - `GET /api/analytics/kpis`: Live KPIs (including response time computed from dispatch timestamps).
 - `GET /api/analytics/summary`: Severity/category/status breakdown, live vehicle utilization, and ICU occupancy.
+- `GET /api/analytics/trends`: Daily incident counts and severity breakdown (`days=1..90`).
 - `GET /api/analytics/export/csv`: Downloadable CSV incident export (optional `status` and `severity` query filters).
 - `GET /api/analytics/export/json`: Structured JSON incident export (optional `status` and `severity` query filters).
 - `GET /api/analytics/audit-logs`: Immutable system audit log viewer (admin/operator only).
-- `POST /api/routing/route`: Dijkstra path computation on municipal graph.
-- `POST /api/mesh/simulate`: V2X 24-byte BLE packet simulation with CRC-32 checksum.
+- `POST /api/ai/analyze`: On-demand AI triage analysis with live confidence scores and input validation.
+- `POST /api/routing/route`: Dijkstra path computation on municipal graph with GPS bounds checks and haversine distance.
+- `GET /api/routing/nearest-hospital`: Locate nearest trauma center to given GPS coordinates.
+- `POST /api/mesh/simulate`: V2X 24-byte BLE packet simulation with CRC-32 checksum and validated hop/urgency bounds.
+- `GET /api/mesh/logs`: Recent V2X relay logs (`limit=1..200`).
 - `WS /ws/telemetry`: Bi-directional real-time event broadcasting.
+
+---
+
+## 📄 Project Documentation
+
+- Synopsis reports and generator scripts are archived under [`docs/`](./docs/).

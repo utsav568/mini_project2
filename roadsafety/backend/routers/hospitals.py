@@ -52,6 +52,40 @@ def get_hospitals(db: Session = Depends(get_db)):
     return db.query(Hospital).order_by(Hospital.category, Hospital.name).all()
 
 
+@router.get("/summary")
+def get_hospitals_summary(db: Session = Depends(get_db)):
+    """Return aggregated regional trauma center capacity and operational status counts."""
+    hospitals_list = db.query(Hospital).all()
+    total_icu = sum(h.total_icu_beds or 0 for h in hospitals_list)
+    avail_icu = sum(h.available_icu_beds or 0 for h in hospitals_list)
+    total_gen = sum(h.total_general_beds or 0 for h in hospitals_list)
+    avail_gen = sum(h.available_general_beds or 0 for h in hospitals_list)
+
+    by_status = {"Operational": 0, "Surge Capacity": 0, "Diversion": 0}
+    for h in hospitals_list:
+        by_status[h.status] = by_status.get(h.status, 0) + 1
+
+    icu_occ_pct = round(((total_icu - avail_icu) / total_icu) * 100.0, 1) if total_icu else 0.0
+    gen_occ_pct = round(((total_gen - avail_gen) / total_gen) * 100.0, 1) if total_gen else 0.0
+
+    return {
+        "total_hospitals": len(hospitals_list),
+        "by_status": by_status,
+        "icu": {
+            "total": total_icu,
+            "available": avail_icu,
+            "occupied": max(0, total_icu - avail_icu),
+            "occupancy_pct": icu_occ_pct,
+        },
+        "general": {
+            "total": total_gen,
+            "available": avail_gen,
+            "occupied": max(0, total_gen - avail_gen),
+            "occupancy_pct": gen_occ_pct,
+        },
+    }
+
+
 @router.get("/{hospital_id}", response_model=HospitalResponse)
 def get_hospital(hospital_id: int, db: Session = Depends(get_db)):
     """Retrieve single hospital details."""

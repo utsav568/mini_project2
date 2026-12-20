@@ -531,6 +531,46 @@ def update_incident_witness(
     }
 
 
+class IncidentReopenRequest(BaseModel):
+    reason: Optional[str] = "Reopened by operator"
+
+
+@router.post("/{incident_id}/reopen")
+async def reopen_incident(
+    incident_id: str,
+    payload: IncidentReopenRequest,
+    db: Session = Depends(get_db),
+    user = Depends(require_roles(["CONTROL_ROOM_OPERATOR", "admin", "dispatcher"])),
+):
+    """Reopen a Resolved, Cancelled, or Rejected incident back to Verified status."""
+    inc = db.query(Incident).filter(Incident.incident_id == incident_id).first()
+    if not inc:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    if inc.status not in ("Resolved", "Cancelled", "Rejected"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Incident in status '{inc.status}' is already active and cannot be reopened",
+        )
+    old_status = inc.status
+    inc.status = "Verified"
+    reason = (payload.reason or "Reopened by operator").strip()
+    db.add(IncidentHistory(
+        incident_id=incident_id,
+        status_from=old_status,
+        status_to="Verified",
+        changed_by=user.username,
+        notes=reason,
+    ))
+    record_audit(db, user.username, user.role, "REOPEN_INCIDENT", incident_id, f"{old_status} -> Verified: {reason}")
+    db.commit()
+    await ws_manager.broadcast("INCIDENT_STATUS_UPDATED", {
+        "incident_id": incident_id,
+        "status": "Verified",
+        "updated_by": user.username,
+    })
+    return {"success": True, "incident_id": incident_id, "previous_status": old_status, "status": "Verified"}
+
+
 @router.patch("/{incident_id}/status")
 async def update_status(
     incident_id: str,

@@ -418,6 +418,23 @@ def get_category_severity_matrix(db: Session = Depends(get_db)):
     }
 
 
+@router.get("/impact")
+def get_incident_impact_summary(db: Session = Depends(get_db)):
+    """Aggregate total casualties, vehicles involved, and multi-casualty incidents."""
+    items = db.query(Incident).all()
+    total_cas = sum(int(i.casualties_count or 0) for i in items)
+    total_veh = sum(int(i.vehicles_involved or 0) for i in items)
+    multi_cas = sum(1 for i in items if int(i.casualties_count or 0) >= 2)
+    avg_cas = round(total_cas / len(items), 2) if items else 0.0
+    return {
+        "total_incidents": len(items),
+        "total_casualties": total_cas,
+        "total_vehicles_involved": total_veh,
+        "multi_casualty_incidents": multi_cas,
+        "avg_casualties_per_incident": avg_cas,
+    }
+
+
 @router.get("/audit-logs")
 def list_audit_logs(
     action: Optional[str] = Query(None, description="Filter by audit action name"),

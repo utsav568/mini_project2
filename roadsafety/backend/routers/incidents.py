@@ -10,7 +10,7 @@ import json
 import secrets
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, List
 from pathlib import Path
 
@@ -59,7 +59,7 @@ def sanitize_evidence_filename(raw_filename: Optional[str]) -> str:
 
 
 def generate_incident_id(db: Optional[Session] = None) -> str:
-    today = datetime.utcnow().strftime('%Y%m%d')
+    today = datetime.now(timezone.utc).strftime('%Y%m%d')
     for _ in range(20):
         rand_code = secrets.randbelow(90000) + 10000
         candidate = f"INC-{today}-{rand_code}"
@@ -313,7 +313,7 @@ async def update_status(
         ).all()
         for d in dispatches:
             d.status = "Completed" if payload.status == "Resolved" else "Cancelled"
-            d.completed_at = datetime.utcnow()
+            d.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
     history = IncidentHistory(
         incident_id=incident_id,

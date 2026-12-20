@@ -8,7 +8,7 @@ and live GPS telemetry updates.
 import math
 import secrets
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -27,7 +27,7 @@ FINALIZED_DISPATCH_STATUSES = ("Completed", "Cancelled", "Rejected")
 
 
 def generate_dispatch_id(db: Optional[Session] = None) -> str:
-    today = datetime.utcnow().strftime("%Y%m%d")
+    today = datetime.now(timezone.utc).strftime("%Y%m%d")
     for _ in range(20):
         rand_code = secrets.randbelow(90000) + 10000
         candidate = f"DSP-{today}-{rand_code}"
@@ -106,7 +106,7 @@ async def dispatch_vehicle_to_incident(
         destination_hospital_id=payload.destination_hospital_id,
         eta_min=est_eta_min,
         dispatch_notes=payload.notes,
-        en_route_at=datetime.utcnow(),
+        en_route_at=datetime.now(timezone.utc).replace(tzinfo=None),
     )
     db.add(dispatch)
 
@@ -208,7 +208,7 @@ async def handle_driver_action(
     inc = db.query(Incident).filter(Incident.incident_id == dsp.incident_id).first()
 
     action = payload.action.lower()
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
 
     if action == "accept":
         dsp.status = "Accepted"
@@ -293,7 +293,7 @@ async def update_driver_gps(
     if driver:
         driver.current_lat = payload.latitude
         driver.current_lon = payload.longitude
-        driver.last_gps_update = datetime.utcnow()
+        driver.last_gps_update = datetime.now(timezone.utc).replace(tzinfo=None)
 
     if veh_id:
         veh = db.query(Vehicle).filter(Vehicle.id == veh_id).first()
@@ -343,7 +343,7 @@ async def cancel_dispatch(
         )
 
     dsp.status = "Cancelled"
-    dsp.completed_at = datetime.utcnow()
+    dsp.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
     veh = db.query(Vehicle).filter(Vehicle.id == dsp.vehicle_id).first()
     if veh:

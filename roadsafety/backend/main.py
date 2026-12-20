@@ -8,7 +8,7 @@ Connects the Public Citizen App, Control Room, Driver PWA, and Hospital Manageme
 import os
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -97,7 +97,7 @@ def health_check():
             "status": "healthy",
             "service": "GuardianNodes RoadSoS Central API",
             "version": "2.5.0",
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "database": engine.name,
             "database_connected": True,
             "ws_connections": len(ws_manager.active_connections),
@@ -116,7 +116,7 @@ def health_check():
                 "status": "degraded",
                 "service": "GuardianNodes RoadSoS Central API",
                 "version": "2.5.0",
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "database": engine.name,
                 "database_connected": False,
                 "error": str(exc),

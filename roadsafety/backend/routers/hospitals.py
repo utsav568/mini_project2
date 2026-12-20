@@ -7,7 +7,7 @@ bed reservation approvals, and patient handover workflows.
 
 import secrets
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -31,7 +31,7 @@ FINALIZED_HANDOVER_STATUSES = ("Rejected", "Released", "Transferred")
 
 
 def generate_reservation_id(db: Optional[Session] = None) -> str:
-    today = datetime.utcnow().strftime("%Y%m%d")
+    today = datetime.now(timezone.utc).strftime("%Y%m%d")
     for _ in range(20):
         rand_code = secrets.randbelow(90000) + 10000
         candidate = f"RES-{today}-{rand_code}"
@@ -210,7 +210,7 @@ async def handle_reservation_action(
             )
         res.patient_handover_status = "Patient Admitted"
         res.status = "Completed"
-        res.handover_at = datetime.utcnow()
+        res.handover_at = datetime.now(timezone.utc).replace(tzinfo=None)
     elif action in ("release", "transfer"):
         if res.patient_handover_status in FINALIZED_HANDOVER_STATUSES:
             raise HTTPException(

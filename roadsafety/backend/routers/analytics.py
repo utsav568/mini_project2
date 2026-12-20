@@ -6,7 +6,7 @@ Real-time KPI summaries, operational charts data, and CSV report export.
 
 import io
 import csv
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
@@ -134,7 +134,7 @@ def export_incidents_csv(
     return Response(
         content=csv_data,
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=incidents_export_{int(datetime.utcnow().timestamp())}.csv"}
+        headers={"Content-Disposition": f"attachment; filename=incidents_export_{int(datetime.now(timezone.utc).timestamp())}.csv"}
     )
 
 
@@ -149,7 +149,7 @@ def export_incidents_json(
     incidents = query.order_by(Incident.created_at.desc()).all()
 
     return {
-        "exported_at": datetime.utcnow().isoformat(),
+        "exported_at": datetime.now(timezone.utc).isoformat(),
         "filters": {"status": status, "severity": severity},
         "count": len(incidents),
         "incidents": [

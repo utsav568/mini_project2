@@ -63,6 +63,26 @@ class EvidenceTagsUpdate(BaseModel):
     visual_tags: List[str]
 
 
+@router.get("/summary")
+def get_evidence_summary(db: Session = Depends(get_db)):
+    """Return evidence totals grouped by media type and unique incident count."""
+    items = db.query(IncidentEvidence).all()
+    by_type = {}
+    incidents = set()
+    tagged_count = 0
+    for ev in items:
+        by_type[ev.evidence_type] = by_type.get(ev.evidence_type, 0) + 1
+        incidents.add(ev.incident_id)
+        if _parse_tags(ev.visual_tags):
+            tagged_count += 1
+    return {
+        "total_items": len(items),
+        "tagged_items": tagged_count,
+        "incidents_with_evidence": len(incidents),
+        "by_type": by_type,
+    }
+
+
 @router.get("/{evidence_id}")
 def get_evidence_detail(evidence_id: int, db: Session = Depends(get_db)):
     """Retrieve metadata for a single incident evidence record."""

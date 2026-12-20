@@ -63,6 +63,28 @@ def list_dispatches(
     return {"count": len(items), "dispatches": [_serialize_dispatch(d) for d in items]}
 
 
+@router.get("/summary")
+def get_dispatch_summary(db: Session = Depends(get_db)):
+    """Return dispatch counts by status plus average scene-arrival and total turnaround minutes."""
+    items = db.query(Dispatch).all()
+    by_status = {}
+    resp_mins = []
+    turnaround_mins = []
+    for d in items:
+        by_status[d.status] = by_status.get(d.status, 0) + 1
+        if d.assigned_at and d.on_scene_at and d.on_scene_at >= d.assigned_at:
+            resp_mins.append((d.on_scene_at - d.assigned_at).total_seconds() / 60.0)
+        if d.assigned_at and d.completed_at and d.completed_at >= d.assigned_at:
+            turnaround_mins.append((d.completed_at - d.assigned_at).total_seconds() / 60.0)
+    return {
+        "total_dispatches": len(items),
+        "active_dispatches": sum(1 for d in items if d.status in ACTIVE_DISPATCH_STATUSES),
+        "by_status": by_status,
+        "avg_response_min": round(sum(resp_mins) / len(resp_mins), 2) if resp_mins else 0.0,
+        "avg_turnaround_min": round(sum(turnaround_mins) / len(turnaround_mins), 2) if turnaround_mins else 0.0,
+    }
+
+
 @router.get("/active")
 def get_active_dispatches(db: Session = Depends(get_db)):
     """Return currently active dispatches ordered by lowest ETA first."""

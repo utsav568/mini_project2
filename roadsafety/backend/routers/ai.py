@@ -26,6 +26,53 @@ class AIBatchAnalyzeRequest(BaseModel):
     items: List[AIAnalyzeRequest]
 
 
+HAZARD_CATALOG = {
+    "Fire": ("fire", "burning", "flame", "flames", "engulfed"),
+    "Explosion": ("explosion", "blast", "detonation"),
+    "Smoke/Toxic": ("smoke", "toxic", "fumes", "gas leak", "chemical"),
+    "Trapped": ("trapped", "pinned", "crushed", "stuck"),
+    "Flood/Water": ("flood", "waterlogging", "submerged", "drowning"),
+    "Rollover": ("overturned", "rollover", "flipped"),
+}
+
+
+class HazardExtractRequest(BaseModel):
+    text: str
+
+
+@router.post("/hazards")
+def extract_hazards(payload: HazardExtractRequest):
+    """Extract structured hazard flags from raw incident description text."""
+    text = (payload.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Text cannot be empty")
+    lowered = text.lower()
+    detected = [
+        label for label, keywords in HAZARD_CATALOG.items()
+        if any(kw in lowered for kw in keywords)
+    ]
+    return {
+        "count": len(detected),
+        "hazards": detected,
+        "high_risk": any(h in ("Fire", "Explosion", "Smoke/Toxic", "Trapped") for h in detected),
+    }
+
+
+@router.get("/units")
+def list_recommended_unit_types():
+    """List standard emergency response unit types and their primary capabilities."""
+    return {
+        "units": [
+            {"code": "ALS", "label": "Advanced Life Support Ambulance", "best_for": ["Critical Trauma", "Cardiac"]},
+            {"code": "BLS", "label": "Basic Life Support Ambulance", "best_for": ["Moderate Injury", "Transport"]},
+            {"code": "FIRE", "label": "Heavy Foam Tender", "best_for": ["Fire", "Explosion", "Chemical"]},
+            {"code": "RESCUE", "label": "Hydraulic Rescue Van", "best_for": ["Trapped", "Rollover", "Extrication"]},
+            {"code": "POLICE", "label": "Highway Patrol Intercept", "best_for": ["Traffic Control", "Crowd Safety"]},
+            {"code": "HELI", "label": "Air Trauma Helicopter", "best_for": ["Gridlock Critical", "Mass Casualty"]},
+        ]
+    }
+
+
 @router.get("/rubric")
 def get_triage_rubric():
     """Expose AI triage severity tiers, fire detection keywords, and SLA defaults."""

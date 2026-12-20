@@ -95,3 +95,41 @@ def register_driver(
     db.commit()
     db.refresh(driver)
     return _serialize_driver(driver)
+
+
+class DriverDutyUpdate(BaseModel):
+    duty_status: str
+
+
+@router.patch("/{driver_id}/duty")
+def update_driver_duty(
+    driver_id: int,
+    payload: DriverDutyUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(["SUPER_ADMIN", "CONTROL_ROOM_OPERATOR", "AMBULANCE_DRIVER", "admin"])),
+):
+    """Update driver duty status; prevents going Off Duty during an active dispatch."""
+    driver = db.query(Driver).filter(Driver.id == driver_id).first()
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver not found")
+    new_status = (payload.duty_status or "").strip()
+    if new_status not in ALLOWED_DUTY_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid duty_status '{new_status}'. Must be one of {ALLOWED_DUTY_STATUSES}",
+        )
+    if new_status == "Off Duty":
+        active = db.query(Dispatch).filter(
+            Dispatch.driver_id == driver_id,
+            Dispatch.status.in_(["Active", "Accepted", "En Route", "On Scene", "Transporting Patient", "At Hospital"]),
+        ).first()
+        if active:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot go Off Duty while assigned to active dispatch '{active.dispatch_id}'",
+            )
+    driver.duty_status = new_status
+    record_audit(db, user.username, user.role, "DRIVER_DUTY_UPDATED", driver.badge_number, new_status)
+    db.commit()
+    db.refresh(driver)
+    return {"success": True, "driver": _serialize_driver(driver)}

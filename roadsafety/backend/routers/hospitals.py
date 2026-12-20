@@ -5,12 +5,13 @@ Hospital directory, live ICU bed allocation, incoming ambulance telemetry,
 bed reservation approvals, and patient handover workflows.
 """
 
+import math
 import secrets
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
@@ -83,6 +84,67 @@ def get_hospitals_summary(db: Session = Depends(get_db)):
             "occupied": max(0, total_gen - avail_gen),
             "occupancy_pct": gen_occ_pct,
         },
+    }
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+@router.get("/recommend")
+def recommend_hospitals(
+    latitude: float = Query(..., description="Patient/incident latitude"),
+    longitude: float = Query(..., description="Patient/incident longitude"),
+    bed_type: str = Query("ICU", description="Required bed type: ICU or General"),
+    limit: int = Query(5, ge=1, le=20),
+    db: Session = Depends(get_db),
+):
+    """Recommend non-diversion hospitals ranked by distance, ETA, and available bed capacity."""
+    if not (-90.0 <= latitude <= 90.0) or not (-180.0 <= longitude <= 180.0):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid GPS coordinates: latitude must be in [-90, 90] and longitude in [-180, 180]",
+        )
+    norm_type = (bed_type or "ICU").strip().upper()
+    if norm_type not in ("ICU", "GENERAL"):
+        raise HTTPException(status_code=400, detail="bed_type must be 'ICU' or 'General'")
+
+    results = []
+    for h in db.query(Hospital).all():
+        if h.status == "Diversion":
+            continue
+        avail = int(h.available_icu_beds if norm_type == "ICU" else h.available_general_beds)
+        if avail <= 0:
+            continue
+        dist_km = round(_haversine_km(latitude, longitude, h.latitude, h.longitude), 2)
+        eta_min = round(max(1.0, (dist_km * 1.3 / 40.0) * 60.0), 1)
+        # Prefer shorter distance with bonus for Surge-free operational status and higher capacity
+        surge_penalty = 2.0 if h.status == "Surge Capacity" else 0.0
+        score = round(eta_min + surge_penalty - min(avail, 10) * 0.2, 2)
+        results.append({
+            "hospital_id": h.id,
+            "name": h.name,
+            "category": h.category,
+            "status": h.status,
+            "bed_type": "ICU" if norm_type == "ICU" else "General",
+            "available_beds": avail,
+            "distance_km": dist_km,
+            "estimated_eta_min": eta_min,
+            "score": score,
+            "emergency_hotline": h.emergency_hotline,
+        })
+
+    results.sort(key=lambda item: item["score"])
+    return {
+        "target": {"latitude": latitude, "longitude": longitude},
+        "bed_type": "ICU" if norm_type == "ICU" else "General",
+        "count": len(results[:limit]),
+        "recommendations": results[:limit],
     }
 
 

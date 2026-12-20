@@ -98,6 +98,72 @@ def get_nearest_vehicles(
     }
 
 
+@router.get("/summary")
+def get_fleet_summary(db: Session = Depends(get_db)):
+    """Return fleet counts by status and type, average fuel level, and low-fuel alerts."""
+    fleet = db.query(Vehicle).all()
+    by_status = {}
+    by_type = {}
+    low_fuel = []
+    fuel_sum = 0
+    for v in fleet:
+        by_status[v.status] = by_status.get(v.status, 0) + 1
+        by_type[v.vehicle_type] = by_type.get(v.vehicle_type, 0) + 1
+        fuel = int(v.fuel_level_pct if v.fuel_level_pct is not None else 0)
+        fuel_sum += fuel
+        if fuel < 25:
+            low_fuel.append({
+                "vehicle_id": v.id,
+                "callsign": v.callsign,
+                "fuel_level_pct": fuel,
+                "status": v.status,
+            })
+
+    avg_fuel = round(fuel_sum / len(fleet), 1) if fleet else 0.0
+    return {
+        "total_vehicles": len(fleet),
+        "by_status": by_status,
+        "by_type": by_type,
+        "average_fuel_pct": avg_fuel,
+        "low_fuel_alerts": low_fuel,
+    }
+
+
+@router.get("/{vehicle_id}/history")
+def get_vehicle_location_history(
+    vehicle_id: int,
+    limit: int = Query(50, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    """Retrieve recent GPS telemetry breadcrumb trail for a specific vehicle."""
+    veh = db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
+    if not veh:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+
+    points = (
+        db.query(VehicleLocation)
+        .filter(VehicleLocation.vehicle_id == vehicle_id)
+        .order_by(VehicleLocation.recorded_at.desc(), VehicleLocation.id.desc())
+        .limit(limit)
+        .all()
+    )
+    return {
+        "vehicle_id": veh.id,
+        "callsign": veh.callsign,
+        "count": len(points),
+        "points": [
+            {
+                "latitude": p.latitude,
+                "longitude": p.longitude,
+                "speed_kmh": p.speed_kmh,
+                "heading_deg": p.heading_deg,
+                "recorded_at": p.recorded_at.isoformat() if p.recorded_at else None,
+            }
+            for p in points
+        ],
+    }
+
+
 @router.get("", response_model=List[VehicleResponse])
 def get_fleet(db: Session = Depends(get_db)):
     """Retrieve all emergency response fleet units with live availability."""

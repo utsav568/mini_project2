@@ -79,6 +79,19 @@ def list_zones():
     return {"count": len(RESPONSE_ZONES), "zones": RESPONSE_ZONES}
 
 
+@router.get("/summary")
+def get_zones_summary(db: Session = Depends(get_db)):
+    """Aggregate coverage readiness across all configured response zones."""
+    zone_reports = [get_zone_coverage(z["zone_id"], db=db) for z in RESPONSE_ZONES]
+    strained = sum(1 for r in zone_reports if r["coverage_status"] == "Strained")
+    return {
+        "total_zones": len(zone_reports),
+        "adequate_zones": len(zone_reports) - strained,
+        "strained_zones": strained,
+        "zones": zone_reports,
+    }
+
+
 @router.get("/locate")
 def locate_zone(
     latitude: float = Query(..., description="Latitude to locate"),

@@ -5,7 +5,8 @@ Hospital directory, live ICU bed allocation, incoming ambulance telemetry,
 bed reservation approvals, and patient handover workflows.
 """
 
-import time
+import secrets
+import uuid
 from datetime import datetime
 from typing import List, Optional
 
@@ -25,8 +26,18 @@ from ..websocket_manager import ws_manager
 router = APIRouter(prefix="/api/hospitals", tags=["Hospitals & Emergency Beds"])
 
 
-def generate_reservation_id() -> str:
-    return f"RES-{datetime.utcnow().strftime('%Y%m%d')}-{int(time.time() % 10000):04d}"
+ALLOWED_HOSPITAL_STATUSES = ("Operational", "Surge Capacity", "Diversion")
+FINALIZED_HANDOVER_STATUSES = ("Rejected", "Released", "Transferred")
+
+
+def generate_reservation_id(db: Optional[Session] = None) -> str:
+    today = datetime.utcnow().strftime("%Y%m%d")
+    for _ in range(20):
+        rand_code = secrets.randbelow(90000) + 10000
+        candidate = f"RES-{today}-{rand_code}"
+        if db is None or not db.query(BedReservation).filter(BedReservation.reservation_id == candidate).first():
+            return candidate
+    return f"RES-{today}-{uuid.uuid4().hex[:6].upper()}"
 
 
 class HospitalBedUpdate(BaseModel):
@@ -67,6 +78,11 @@ async def update_hospital_beds(
     if payload.available_general_beds is not None:
         hosp.available_general_beds = max(0, min(hosp.total_general_beds, payload.available_general_beds))
     if payload.status:
+        if payload.status not in ALLOWED_HOSPITAL_STATUSES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid hospital status '{payload.status}'. Must be one of {ALLOWED_HOSPITAL_STATUSES}"
+            )
         hosp.status = payload.status
 
     record_audit(db, user.username, user.role, "UPDATE_HOSPITAL_BEDS", hosp.name, f"ICU: {hosp.available_icu_beds}")
@@ -113,7 +129,7 @@ async def reserve_bed(
     if existing:
         raise HTTPException(status_code=400, detail=f"Active reservation already exists ({existing.reservation_id})")
 
-    res_id = generate_reservation_id()
+    res_id = generate_reservation_id(db)
     reservation = BedReservation(
         reservation_id=res_id,
         hospital_id=hosp.id,
@@ -169,20 +185,40 @@ async def handle_reservation_action(
     action = payload.action.lower()
 
     if action == "accept":
+        if res.status in ("Rejected", "Completed") or res.patient_handover_status in FINALIZED_HANDOVER_STATUSES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot accept reservation in state status='{res.status}', handover='{res.patient_handover_status}'"
+            )
         res.status = "Accepted"
     elif action == "reject":
+        if res.status == "Rejected" or res.patient_handover_status in FINALIZED_HANDOVER_STATUSES:
+            raise HTTPException(status_code=400, detail="Reservation has already been rejected or released")
+        if res.patient_handover_status == "Patient Admitted":
+            raise HTTPException(status_code=400, detail="Cannot reject a reservation after patient admission")
         res.status = "Rejected"
         res.patient_handover_status = "Rejected"
         res.rejection_reason = payload.reason or "Hospital at critical capacity"
-        # Restore reserved bed
+        # Restore reserved bed once
         if hosp:
             hosp.available_icu_beds = min(hosp.total_icu_beds, hosp.available_icu_beds + 1)
     elif action == "admit":
+        if res.status == "Rejected" or res.patient_handover_status in FINALIZED_HANDOVER_STATUSES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot admit patient for reservation in handover state '{res.patient_handover_status}'"
+            )
         res.patient_handover_status = "Patient Admitted"
         res.status = "Completed"
         res.handover_at = datetime.utcnow()
     elif action in ("release", "transfer"):
+        if res.patient_handover_status in FINALIZED_HANDOVER_STATUSES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Bed reservation already finalized as '{res.patient_handover_status}'"
+            )
         res.patient_handover_status = "Released" if action == "release" else "Transferred"
+        res.status = "Completed"
         if hosp:
             hosp.available_icu_beds = min(hosp.total_icu_beds, hosp.available_icu_beds + 1)
     else:

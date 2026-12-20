@@ -154,3 +154,57 @@ def reassign_dispatch_hospital(
         "destination_hospital_id": hosp.id,
         "hospital_name": hosp.name,
     }
+
+
+class DispatchNoteAppend(BaseModel):
+    note: str
+
+
+@router.post("/{dispatch_id}/notes")
+def append_dispatch_note(
+    dispatch_id: str,
+    payload: DispatchNoteAppend,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Append an operator or crew note to a dispatch record."""
+    d = db.query(Dispatch).filter(Dispatch.dispatch_id == dispatch_id).first()
+    if not d:
+        raise HTTPException(status_code=404, detail="Dispatch not found")
+    note_text = (payload.note or "").strip()
+    if not note_text:
+        raise HTTPException(status_code=400, detail="note cannot be empty")
+    ts = datetime.now(timezone.utc).strftime("%H:%M UTC")
+    entry = f"[{ts} {user.username}] {note_text}"
+    d.dispatch_notes = f"{d.dispatch_notes}\n{entry}".strip() if d.dispatch_notes else entry
+    db.commit()
+    db.refresh(d)
+    return {"success": True, "dispatch_id": d.dispatch_id, "dispatch_notes": d.dispatch_notes}
+
+
+@router.get("/{dispatch_id}/timeline")
+def get_dispatch_timeline(dispatch_id: str, db: Session = Depends(get_db)):
+    """Return chronological lifecycle milestone timestamps and leg durations."""
+    d = db.query(Dispatch).filter(Dispatch.dispatch_id == dispatch_id).first()
+    if not d:
+        raise HTTPException(status_code=404, detail="Dispatch not found")
+    milestones = [
+        ("assigned", d.assigned_at),
+        ("en_route", d.en_route_at),
+        ("on_scene", d.on_scene_at),
+        ("at_hospital", d.at_hospital_at),
+        ("completed", d.completed_at),
+    ]
+    timeline = [
+        {"stage": stage, "timestamp": ts.isoformat() if ts else None}
+        for stage, ts in milestones
+    ]
+    total_min = None
+    if d.assigned_at and d.completed_at and d.completed_at >= d.assigned_at:
+        total_min = round((d.completed_at - d.assigned_at).total_seconds() / 60.0, 2)
+    return {
+        "dispatch_id": d.dispatch_id,
+        "status": d.status,
+        "timeline": timeline,
+        "total_duration_min": total_min,
+    }

@@ -16,6 +16,7 @@ from typing import Optional, List
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import get_db, BASE_DIR
@@ -42,6 +43,14 @@ EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
 ALLOWED_EVIDENCE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4", ".mov", ".avi"}
 MAX_EVIDENCE_BYTES = 10 * 1024 * 1024  # 10 MB
 ALLOWED_VERIFY_STATUSES = ("Verified", "Rejected")
+ALLOWED_SEVERITIES = ("Critical", "Severe", "Moderate", "Minor", "Low")
+
+
+class IncidentPriorityOverride(BaseModel):
+    severity: Optional[str] = None
+    urgency_index: Optional[float] = None
+    golden_hour_sla_min: Optional[float] = None
+    reason: Optional[str] = "Manual operator triage override"
 
 
 def sanitize_evidence_filename(raw_filename: Optional[str]) -> str:
@@ -420,6 +429,73 @@ async def verify_incident(
     })
 
     return {"success": True, "incident_id": incident_id, "status": inc.status}
+
+
+@router.patch("/{incident_id}/priority")
+async def override_incident_priority(
+    incident_id: str,
+    payload: IncidentPriorityOverride,
+    db: Session = Depends(get_db),
+    user = Depends(require_roles(["CONTROL_ROOM_OPERATOR", "admin", "dispatcher"])),
+):
+    """Allow authorized operators to manually override incident severity, urgency, or SLA."""
+    inc = db.query(Incident).filter(Incident.incident_id == incident_id).first()
+    if not inc:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    if payload.severity is None and payload.urgency_index is None and payload.golden_hour_sla_min is None:
+        raise HTTPException(status_code=400, detail="Provide at least one field to update")
+
+    changes = []
+    if payload.severity is not None:
+        if payload.severity not in ALLOWED_SEVERITIES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid severity '{payload.severity}'. Must be one of {ALLOWED_SEVERITIES}",
+            )
+        changes.append(f"severity: {inc.severity} -> {payload.severity}")
+        inc.severity = payload.severity
+
+    if payload.urgency_index is not None:
+        if not (1.0 <= payload.urgency_index <= 10.0):
+            raise HTTPException(status_code=400, detail="urgency_index must be between 1.0 and 10.0")
+        changes.append(f"urgency: {inc.urgency_index:.2f} -> {payload.urgency_index:.2f}")
+        inc.urgency_index = round(float(payload.urgency_index), 2)
+
+    if payload.golden_hour_sla_min is not None:
+        if payload.golden_hour_sla_min <= 0 or payload.golden_hour_sla_min > 240:
+            raise HTTPException(status_code=400, detail="golden_hour_sla_min must be in (0, 240]")
+        changes.append(f"sla_min: {inc.golden_hour_sla_min} -> {payload.golden_hour_sla_min}")
+        inc.golden_hour_sla_min = round(float(payload.golden_hour_sla_min), 1)
+
+    summary = "; ".join(changes)
+    note = f"{payload.reason or 'Manual override'} ({summary})"
+    db.add(IncidentHistory(
+        incident_id=incident_id,
+        status_from=inc.status,
+        status_to=inc.status,
+        changed_by=user.username,
+        notes=note,
+    ))
+    record_audit(db, user.username, user.role, "OVERRIDE_PRIORITY", incident_id, summary)
+    db.commit()
+    db.refresh(inc)
+
+    await ws_manager.broadcast("INCIDENT_PRIORITY_UPDATED", {
+        "incident_id": inc.incident_id,
+        "severity": inc.severity,
+        "urgency_index": inc.urgency_index,
+        "golden_hour_sla_min": inc.golden_hour_sla_min,
+        "updated_by": user.username,
+    })
+
+    return {
+        "success": True,
+        "incident_id": inc.incident_id,
+        "severity": inc.severity,
+        "urgency_index": inc.urgency_index,
+        "golden_hour_sla_min": inc.golden_hour_sla_min,
+    }
 
 
 @router.patch("/{incident_id}/status")

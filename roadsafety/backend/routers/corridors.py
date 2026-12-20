@@ -150,3 +150,26 @@ async def release_green_corridor(
         "released_by": user.username,
     })
     return {"success": True, "corridor": corridor}
+
+
+@router.get("/intersections/{node_id}")
+def check_intersection_preemption(node_id: int):
+    """Check whether a road graph intersection is currently preempted by an active corridor."""
+    active_matches = []
+    for c in _corridors_store.values():
+        if c["status"] != "Active":
+            continue
+        for sig in c["signals"]:
+            if sig["node_id"] == node_id:
+                active_matches.append({
+                    "corridor_id": c["corridor_id"],
+                    "incident_id": c["incident_id"],
+                    "vehicle_callsign": c["vehicle_callsign"],
+                    "signal_state": sig["signal_state"],
+                })
+    return {
+        "node_id": node_id,
+        "label": _routing_engine.get_node_label(node_id),
+        "is_preempted": len(active_matches) > 0,
+        "active_corridors": active_matches,
+    }

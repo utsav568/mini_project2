@@ -278,6 +278,66 @@ def get_incident_hotspots(
     }
 
 
+@router.get("/sla-compliance")
+def get_sla_compliance(db: Session = Depends(get_db)):
+    """Compute golden-hour SLA compliance across dispatches with on-scene timestamps."""
+    dispatches = (
+        db.query(Dispatch)
+        .filter(Dispatch.assigned_at.isnot(None), Dispatch.on_scene_at.isnot(None))
+        .all()
+    )
+    inc_map = {
+        inc.incident_id: inc
+        for inc in db.query(Incident).all()
+    }
+
+    total = 0
+    on_time = 0
+    breached = 0
+    by_severity = {}
+    for d in dispatches:
+        if d.on_scene_at < d.assigned_at:
+            continue
+        inc = inc_map.get(d.incident_id)
+        sla_min = float(inc.golden_hour_sla_min) if inc and inc.golden_hour_sla_min else 15.0
+        sev = (inc.severity if inc and inc.severity else "Unknown")
+        response_min = (d.on_scene_at - d.assigned_at).total_seconds() / 60.0
+
+        total += 1
+        met = response_min <= sla_min
+        if met:
+            on_time += 1
+        else:
+            breached += 1
+
+        bucket = by_severity.setdefault(sev, {"total": 0, "on_time": 0, "breached": 0, "sum_min": 0.0})
+        bucket["total"] += 1
+        bucket["on_time"] += 1 if met else 0
+        bucket["breached"] += 0 if met else 1
+        bucket["sum_min"] += response_min
+
+    compliance_pct = round((on_time / total) * 100.0, 1) if total else 0.0
+    breakdown = [
+        {
+            "severity": sev,
+            "total": stats["total"],
+            "on_time": stats["on_time"],
+            "breached": stats["breached"],
+            "compliance_pct": round((stats["on_time"] / stats["total"]) * 100.0, 1),
+            "avg_response_min": round(stats["sum_min"] / stats["total"], 2),
+        }
+        for sev, stats in sorted(by_severity.items())
+    ]
+
+    return {
+        "evaluated_dispatches": total,
+        "on_time_count": on_time,
+        "breached_count": breached,
+        "overall_compliance_pct": compliance_pct,
+        "by_severity": breakdown,
+    }
+
+
 @router.get("/audit-logs")
 def list_audit_logs(
     action: Optional[str] = Query(None, description="Filter by audit action name"),

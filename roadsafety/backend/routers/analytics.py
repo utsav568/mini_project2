@@ -338,6 +338,54 @@ def get_sla_compliance(db: Session = Depends(get_db)):
     }
 
 
+@router.get("/fleet-performance")
+def get_fleet_performance(db: Session = Depends(get_db)):
+    """Return per-vehicle dispatch totals, completed missions, response time, and distance."""
+    vehicles = db.query(Vehicle).all()
+    dispatches = db.query(Dispatch).all()
+
+    stats = {
+        v.id: {
+            "vehicle_id": v.id,
+            "callsign": v.callsign,
+            "vehicle_type": v.vehicle_type,
+            "status": v.status,
+            "total_dispatches": 0,
+            "completed_dispatches": 0,
+            "cancelled_dispatches": 0,
+            "total_distance_km": 0.0,
+            "response_times": [],
+        }
+        for v in vehicles
+    }
+
+    for d in dispatches:
+        s = stats.get(d.vehicle_id)
+        if not s:
+            continue
+        s["total_dispatches"] += 1
+        if d.status == "Completed":
+            s["completed_dispatches"] += 1
+        elif d.status in ("Cancelled", "Rejected"):
+            s["cancelled_dispatches"] += 1
+        s["total_distance_km"] += float(d.route_distance_km or 0.0)
+        if d.assigned_at and d.on_scene_at and d.on_scene_at >= d.assigned_at:
+            s["response_times"].append((d.on_scene_at - d.assigned_at).total_seconds() / 60.0)
+
+    leaderboard = []
+    for s in stats.values():
+        rt = s.pop("response_times")
+        s["total_distance_km"] = round(s["total_distance_km"], 2)
+        s["avg_response_time_min"] = round(sum(rt) / len(rt), 2) if rt else 0.0
+        leaderboard.append(s)
+
+    leaderboard.sort(
+        key=lambda item: (item["completed_dispatches"], item["total_dispatches"], -item["avg_response_time_min"]),
+        reverse=True,
+    )
+    return {"count": len(leaderboard), "fleet": leaderboard}
+
+
 @router.get("/audit-logs")
 def list_audit_logs(
     action: Optional[str] = Query(None, description="Filter by audit action name"),

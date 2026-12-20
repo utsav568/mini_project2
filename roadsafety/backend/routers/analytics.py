@@ -219,6 +219,65 @@ def get_incident_trends(
     }
 
 
+@router.get("/hotspots")
+def get_incident_hotspots(
+    precision: int = Query(2, ge=1, le=4, description="Decimal rounding precision for grid clustering"),
+    active_only: bool = Query(False, description="Include only active emergencies"),
+    limit: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    """Aggregate incidents into spatial grid cells to identify high-risk accident hotspots."""
+    query = db.query(Incident)
+    if active_only:
+        query = query.filter(~Incident.status.in_(["Resolved", "Cancelled", "Rejected"]))
+
+    severity_rank = {"Low": 1, "Minor": 1, "Moderate": 2, "Severe": 3, "Critical": 4}
+    cells = {}
+    for inc in query.all():
+        key = (round(float(inc.latitude), precision), round(float(inc.longitude), precision))
+        if key not in cells:
+            cells[key] = {
+                "lat_sum": 0.0,
+                "lon_sum": 0.0,
+                "urgency_sum": 0.0,
+                "count": 0,
+                "max_severity": "Low",
+                "max_rank": 0,
+                "landmarks": set(),
+            }
+        c = cells[key]
+        c["lat_sum"] += float(inc.latitude)
+        c["lon_sum"] += float(inc.longitude)
+        c["urgency_sum"] += float(inc.urgency_index or 0.0)
+        c["count"] += 1
+        rank = severity_rank.get(inc.severity or "Low", 1)
+        if rank > c["max_rank"]:
+            c["max_rank"] = rank
+            c["max_severity"] = inc.severity or "Low"
+        if inc.landmark:
+            c["landmarks"].add(inc.landmark)
+
+    hotspots = [
+        {
+            "grid_lat": key[0],
+            "grid_lon": key[1],
+            "centroid_lat": round(c["lat_sum"] / c["count"], 5),
+            "centroid_lon": round(c["lon_sum"] / c["count"], 5),
+            "incident_count": c["count"],
+            "avg_urgency_index": round(c["urgency_sum"] / c["count"], 2),
+            "max_severity": c["max_severity"],
+            "landmarks": sorted(c["landmarks"])[:3],
+        }
+        for key, c in cells.items()
+    ]
+    hotspots.sort(key=lambda h: (h["incident_count"], h["avg_urgency_index"]), reverse=True)
+    return {
+        "precision": precision,
+        "total_clusters": len(hotspots),
+        "hotspots": hotspots[:limit],
+    }
+
+
 @router.get("/audit-logs")
 def list_audit_logs(
     action: Optional[str] = Query(None, description="Filter by audit action name"),

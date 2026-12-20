@@ -13,7 +13,8 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Dispatch, Hospital, Incident, Vehicle
+from ..models import Dispatch, Hospital, Incident, User, Vehicle
+from ..security import get_current_user, record_audit
 
 router = APIRouter(prefix="/api/dispatches", tags=["Dispatches"])
 
@@ -91,4 +92,65 @@ def get_dispatch_detail(dispatch_id: str, db: Session = Depends(get_db)):
         "vehicle_callsign": veh.callsign if veh else None,
         "incident_landmark": inc.landmark if inc else None,
         "hospital_name": hosp.name if hosp else None,
+    }
+
+
+class DispatchETAUpdate(BaseModel):
+    eta_min: float
+
+
+class DispatchHospitalUpdate(BaseModel):
+    destination_hospital_id: int
+
+
+@router.patch("/{dispatch_id}/eta")
+def update_dispatch_eta(
+    dispatch_id: str,
+    payload: DispatchETAUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Update live ETA estimate for an active dispatch."""
+    d = db.query(Dispatch).filter(Dispatch.dispatch_id == dispatch_id).first()
+    if not d:
+        raise HTTPException(status_code=404, detail="Dispatch not found")
+    if d.status not in ACTIVE_DISPATCH_STATUSES:
+        raise HTTPException(status_code=400, detail=f"Cannot update ETA for dispatch in state '{d.status}'")
+    if payload.eta_min <= 0 or payload.eta_min > 300:
+        raise HTTPException(status_code=400, detail="eta_min must be in (0, 300]")
+    d.eta_min = round(float(payload.eta_min), 1)
+    record_audit(db, user.username, user.role, "UPDATE_DISPATCH_ETA", d.dispatch_id, f"eta_min={d.eta_min}")
+    db.commit()
+    db.refresh(d)
+    return {"success": True, "dispatch_id": d.dispatch_id, "eta_min": d.eta_min}
+
+
+@router.patch("/{dispatch_id}/hospital")
+def reassign_dispatch_hospital(
+    dispatch_id: str,
+    payload: DispatchHospitalUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Reassign destination trauma center for an active dispatch (blocks Diversion hospitals)."""
+    d = db.query(Dispatch).filter(Dispatch.dispatch_id == dispatch_id).first()
+    if not d:
+        raise HTTPException(status_code=404, detail="Dispatch not found")
+    if d.status not in ACTIVE_DISPATCH_STATUSES:
+        raise HTTPException(status_code=400, detail=f"Cannot reassign hospital in state '{d.status}'")
+    hosp = db.query(Hospital).filter(Hospital.id == payload.destination_hospital_id).first()
+    if not hosp:
+        raise HTTPException(status_code=404, detail="Hospital not found")
+    if hosp.status == "Diversion":
+        raise HTTPException(status_code=400, detail=f"Hospital '{hosp.name}' is currently on Diversion")
+
+    d.destination_hospital_id = hosp.id
+    record_audit(db, user.username, user.role, "REASSIGN_HOSPITAL", d.dispatch_id, hosp.name)
+    db.commit()
+    db.refresh(d)
+    return {
+        "success": True,
+        "dispatch_id": d.dispatch_id,
+        "destination_hospital_id": hosp.id,
+        "hospital_name": hosp.name,
     }

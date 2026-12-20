@@ -75,6 +75,39 @@ def list_notifications(
     }
 
 
+@router.get("/stats")
+def get_notification_stats(db: Session = Depends(get_db)):
+    """Return total, unread, and event-type distribution of stored notifications."""
+    items = db.query(Notification).all()
+    by_event = {}
+    unread = 0
+    for n in items:
+        by_event[n.event_type] = by_event.get(n.event_type, 0) + 1
+        if not n.is_read:
+            unread += 1
+    return {
+        "total": len(items),
+        "unread": unread,
+        "read": len(items) - unread,
+        "by_event_type": by_event,
+    }
+
+
+@router.delete("/{notification_id}")
+def delete_notification(
+    notification_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(["SUPER_ADMIN", "CONTROL_ROOM_OPERATOR", "admin"])),
+):
+    """Delete a persistent notification by ID."""
+    notif = db.query(Notification).filter(Notification.id == notification_id).first()
+    if not notif:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    db.delete(notif)
+    db.commit()
+    return {"success": True, "deleted_id": notification_id}
+
+
 @router.get("/unread-count")
 def get_unread_count(
     role: Optional[str] = Query(None),

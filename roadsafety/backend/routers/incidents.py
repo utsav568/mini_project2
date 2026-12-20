@@ -5,6 +5,7 @@ Incident intake, AI triage integration, verification, lifecycle tracking,
 and evidence attachment endpoints.
 """
 
+import math
 import os
 import json
 import secrets
@@ -218,6 +219,87 @@ def get_incidents(
             (Incident.landmark.ilike(s))
         )
     return query.order_by(Incident.created_at.desc()).offset(offset).limit(limit).all()
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+@router.get("/nearby")
+def get_nearby_incidents(
+    latitude: float = Query(..., description="Center latitude"),
+    longitude: float = Query(..., description="Center longitude"),
+    radius_km: float = Query(2.0, gt=0.0, le=100.0, description="Search radius in km"),
+    active_only: bool = Query(True, description="Exclude Resolved/Cancelled/Rejected incidents"),
+    db: Session = Depends(get_db),
+):
+    """Find incidents within a haversine radius to help detect duplicate reports or clusters."""
+    if not (-90.0 <= latitude <= 90.0) or not (-180.0 <= longitude <= 180.0):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid GPS coordinates: latitude must be in [-90, 90] and longitude in [-180, 180]",
+        )
+    query = db.query(Incident)
+    if active_only:
+        query = query.filter(~Incident.status.in_(["Resolved", "Cancelled", "Rejected"]))
+    matches = []
+    for inc in query.all():
+        dist_km = _haversine_km(latitude, longitude, inc.latitude, inc.longitude)
+        if dist_km <= radius_km:
+            matches.append({
+                "incident_id": inc.incident_id,
+                "category": inc.category,
+                "severity": inc.severity,
+                "status": inc.status,
+                "urgency_index": inc.urgency_index,
+                "landmark": inc.landmark,
+                "latitude": inc.latitude,
+                "longitude": inc.longitude,
+                "distance_km": round(dist_km, 2),
+                "created_at": inc.created_at.isoformat() if inc.created_at else None,
+            })
+    matches.sort(key=lambda item: item["distance_km"])
+    return {
+        "center": {"latitude": latitude, "longitude": longitude},
+        "radius_km": radius_km,
+        "count": len(matches),
+        "incidents": matches,
+    }
+
+
+@router.get("/{incident_id}/history")
+def get_incident_history(incident_id: str, db: Session = Depends(get_db)):
+    """Retrieve chronological status transition timeline for an incident."""
+    inc = db.query(Incident).filter(Incident.incident_id == incident_id).first()
+    if not inc:
+        raise HTTPException(status_code=404, detail=f"Incident {incident_id} not found")
+    events = (
+        db.query(IncidentHistory)
+        .filter(IncidentHistory.incident_id == incident_id)
+        .order_by(IncidentHistory.timestamp.asc(), IncidentHistory.id.asc())
+        .all()
+    )
+    return {
+        "incident_id": incident_id,
+        "current_status": inc.status,
+        "count": len(events),
+        "history": [
+            {
+                "id": e.id,
+                "status_from": e.status_from,
+                "status_to": e.status_to,
+                "changed_by": e.changed_by,
+                "notes": e.notes,
+                "timestamp": e.timestamp.isoformat() if e.timestamp else None,
+            }
+            for e in events
+        ],
+    }
 
 
 @router.get("/{incident_id}")

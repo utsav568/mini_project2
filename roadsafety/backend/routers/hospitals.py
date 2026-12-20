@@ -296,6 +296,101 @@ def get_incoming_ambulances(hospital_id: int, db: Session = Depends(get_db)):
     return results
 
 
+@router.post("/handoffs")
+async def record_patient_handoff(
+    payload: PatientHandoverCreate,
+    db: Session = Depends(get_db),
+    user = Depends(get_current_user),
+):
+    """Record clinical handover of a patient from ambulance crew to receiving doctor."""
+    res = db.query(BedReservation).filter(
+        BedReservation.reservation_id == payload.reservation_id
+    ).first()
+    if not res:
+        raise HTTPException(status_code=404, detail="Bed reservation not found")
+    if res.status == "Rejected" or res.patient_handover_status in FINALIZED_HANDOVER_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot record handoff for reservation in state '{res.patient_handover_status}'",
+        )
+    if not (payload.receiving_doctor or "").strip():
+        raise HTTPException(status_code=400, detail="receiving_doctor is required")
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    handoff = PatientHandoff(
+        reservation_id=res.reservation_id,
+        incident_id=res.incident_id,
+        hospital_id=res.hospital_id,
+        patient_condition=(payload.patient_condition or "Critical Stabilized").strip(),
+        receiving_doctor=payload.receiving_doctor.strip(),
+        handover_notes=(payload.handover_notes or "").strip(),
+        completed_at=now,
+    )
+    db.add(handoff)
+
+    res.patient_handover_status = "Patient Admitted"
+    res.status = "Completed"
+    res.handover_at = now
+
+    record_audit(
+        db, user.username, user.role, "PATIENT_HANDOFF", res.reservation_id,
+        f"Doctor: {handoff.receiving_doctor}; Condition: {handoff.patient_condition}"
+    )
+    db.commit()
+    db.refresh(handoff)
+
+    await ws_manager.broadcast("PATIENT_HANDOFF_RECORDED", {
+        "handoff_id": handoff.id,
+        "reservation_id": handoff.reservation_id,
+        "hospital_id": handoff.hospital_id,
+        "incident_id": handoff.incident_id,
+        "receiving_doctor": handoff.receiving_doctor,
+        "patient_condition": handoff.patient_condition,
+    })
+    return {
+        "success": True,
+        "handoff_id": handoff.id,
+        "reservation_id": handoff.reservation_id,
+        "hospital_id": handoff.hospital_id,
+        "incident_id": handoff.incident_id,
+        "patient_condition": handoff.patient_condition,
+        "receiving_doctor": handoff.receiving_doctor,
+        "handover_notes": handoff.handover_notes,
+        "completed_at": handoff.completed_at.isoformat() if handoff.completed_at else None,
+    }
+
+
+@router.get("/{hospital_id}/handoffs")
+def list_hospital_handoffs(hospital_id: int, db: Session = Depends(get_db)):
+    """List recent patient handoffs recorded at a hospital."""
+    hosp = db.query(Hospital).filter(Hospital.id == hospital_id).first()
+    if not hosp:
+        raise HTTPException(status_code=404, detail="Hospital not found")
+    records = (
+        db.query(PatientHandoff)
+        .filter(PatientHandoff.hospital_id == hospital_id)
+        .order_by(PatientHandoff.completed_at.desc(), PatientHandoff.id.desc())
+        .limit(50)
+        .all()
+    )
+    return {
+        "hospital_id": hospital_id,
+        "count": len(records),
+        "handoffs": [
+            {
+                "id": h.id,
+                "reservation_id": h.reservation_id,
+                "incident_id": h.incident_id,
+                "patient_condition": h.patient_condition,
+                "receiving_doctor": h.receiving_doctor,
+                "handover_notes": h.handover_notes,
+                "completed_at": h.completed_at.isoformat() if h.completed_at else None,
+            }
+            for h in records
+        ],
+    }
+
+
 @router.get("/{hospital_id}/reservations")
 def get_hospital_reservations(hospital_id: int, db: Session = Depends(get_db)):
     """Retrieve all active bed reservations for this hospital."""

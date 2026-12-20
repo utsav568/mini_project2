@@ -265,6 +265,62 @@ def set_user_active_status(
     }
 
 
+@router.get("/verify")
+def verify_token(user: User = Depends(get_current_user)):
+    """Confirm the caller's Bearer JWT is valid and account is active."""
+    return {"valid": True, "username": user.username, "role": user.role, "user_id": user.id}
+
+
+@router.get("/roles-summary")
+def get_roles_summary(
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles(["SUPER_ADMIN", "admin"])),
+):
+    """Return user counts grouped by role and active status (admin only)."""
+    users = db.query(User).all()
+    by_role = {}
+    active_count = 0
+    for u in users:
+        by_role[u.role] = by_role.get(u.role, 0) + 1
+        if u.is_active:
+            active_count += 1
+    return {
+        "total_users": len(users),
+        "active_users": active_count,
+        "inactive_users": len(users) - active_count,
+        "by_role": by_role,
+    }
+
+
+class PasswordStrengthCheck(BaseModel):
+    password: str
+
+
+@router.post("/check-password-strength")
+def check_password_strength(payload: PasswordStrengthCheck):
+    """Evaluate password strength criteria without storing or logging the value."""
+    pw = payload.password or ""
+    has_len = len(pw) >= 8
+    has_upper = any(c.isupper() for c in pw)
+    has_lower = any(c.islower() for c in pw)
+    has_digit = any(c.isdigit() for c in pw)
+    has_sym = any(not c.isalnum() for c in pw)
+    score = sum([has_len, has_upper, has_lower, has_digit, has_sym])
+    tier = "Strong" if score >= 4 else ("Moderate" if score >= 3 else "Weak")
+    return {
+        "score": score,
+        "max_score": 5,
+        "strength": tier,
+        "checks": {
+            "min_length_8": has_len,
+            "uppercase": has_upper,
+            "lowercase": has_lower,
+            "digit": has_digit,
+            "symbol": has_sym,
+        },
+    }
+
+
 @router.get("/users")
 def list_users(
     db: Session = Depends(get_db),

@@ -1,0 +1,85 @@
+"""
+roadsafety/backend/routers/zones.py
+===================================
+Delhi NCR emergency response zones, geofence lookup, incident density,
+and regional fleet coverage endpoints.
+"""
+
+import math
+from typing import Dict, List
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from ..database import get_db
+from ..models import Hospital, Incident, Vehicle
+
+router = APIRouter(prefix="/api/zones", tags=["Response Zones & Geofencing"])
+
+RESPONSE_ZONES: List[dict] = [
+    {
+        "zone_id": "CENTRAL",
+        "name": "Central Delhi Command Zone",
+        "center_lat": 28.6289,
+        "center_lon": 77.2065,
+        "radius_km": 4.5,
+        "priority_level": "High",
+        "lead_station": "Connaught Place Fire & EMS HQ",
+    },
+    {
+        "zone_id": "SOUTH",
+        "name": "South Delhi Trauma Corridor",
+        "center_lat": 28.5672,
+        "center_lon": 77.2100,
+        "radius_km": 5.0,
+        "priority_level": "Critical",
+        "lead_station": "AIIMS Rapid Deployment Depot",
+    },
+    {
+        "zone_id": "EAST",
+        "name": "East Delhi / Yamuna Expressway Hub",
+        "center_lat": 28.6000,
+        "center_lon": 77.2833,
+        "radius_km": 5.5,
+        "priority_level": "High",
+        "lead_station": "DND Expressway Plaza Post",
+    },
+    {
+        "zone_id": "SAKET",
+        "name": "Saket & Outer Ring Road South",
+        "center_lat": 28.5282,
+        "center_lon": 77.2115,
+        "radius_km": 4.5,
+        "priority_level": "Moderate",
+        "lead_station": "Saket Emergency Outpost",
+    },
+]
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+def _get_zone_or_404(zone_id: str) -> dict:
+    norm = (zone_id or "").strip().upper()
+    for z in RESPONSE_ZONES:
+        if z["zone_id"] == norm:
+            return z
+    raise HTTPException(status_code=404, detail=f"Response zone '{zone_id}' not found")
+
+
+@router.get("")
+def list_zones():
+    """List all configured Delhi NCR emergency response zones."""
+    return {"count": len(RESPONSE_ZONES), "zones": RESPONSE_ZONES}
+
+
+@router.get("/{zone_id}")
+def get_zone(zone_id: str):
+    """Retrieve configuration metadata for a specific response zone."""
+    return _get_zone_or_404(zone_id)

@@ -11,7 +11,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -55,6 +56,46 @@ def _validate_coordinates(latitude: float, longitude: float) -> None:
             status_code=400,
             detail="Invalid GPS coordinates: latitude must be in [-90, 90] and longitude in [-180, 180]",
         )
+
+
+@router.get("/nearest")
+def get_nearest_vehicles(
+    latitude: float = Query(..., description="Incident latitude"),
+    longitude: float = Query(..., description="Incident longitude"),
+    vehicle_type: Optional[str] = Query(None, description="Optional vehicle type filter"),
+    limit: int = Query(5, ge=1, le=20),
+    db: Session = Depends(get_db),
+):
+    """Rank available emergency vehicles by estimated road distance and ETA."""
+    _validate_coordinates(latitude, longitude)
+    query = db.query(Vehicle).filter(Vehicle.status == "Available")
+    if vehicle_type:
+        query = query.filter(Vehicle.vehicle_type == vehicle_type.strip().lower())
+
+    candidates = []
+    for v in query.all():
+        dist_km, eta_min = _estimate_distance_and_eta(
+            v.current_lat, v.current_lon, latitude, longitude
+        )
+        candidates.append({
+            "vehicle_id": v.id,
+            "callsign": v.callsign,
+            "vehicle_type": v.vehicle_type,
+            "label": v.label,
+            "station_base": v.station_base,
+            "fuel_level_pct": v.fuel_level_pct,
+            "estimated_distance_km": dist_km,
+            "estimated_eta_min": eta_min,
+            "current_lat": v.current_lat,
+            "current_lon": v.current_lon,
+        })
+    candidates.sort(key=lambda item: (item["estimated_eta_min"], item["estimated_distance_km"]))
+    return {
+        "target": {"latitude": latitude, "longitude": longitude},
+        "vehicle_type_filter": vehicle_type,
+        "count": len(candidates[:limit]),
+        "recommendations": candidates[:limit],
+    }
 
 
 @router.get("", response_model=List[VehicleResponse])

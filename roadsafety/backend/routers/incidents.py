@@ -272,6 +272,61 @@ def get_nearby_incidents(
     }
 
 
+@router.get("/priority-queue")
+def get_priority_queue(
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    """Return active incidents ranked by urgency with live golden-hour SLA status."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    active = (
+        db.query(Incident)
+        .filter(~Incident.status.in_(["Resolved", "Cancelled", "Rejected"]))
+        .order_by(Incident.urgency_index.desc(), Incident.created_at.asc())
+        .limit(limit)
+        .all()
+    )
+    items = []
+    breached_count = 0
+    at_risk_count = 0
+    for inc in active:
+        sla_min = float(inc.golden_hour_sla_min or 15.0)
+        elapsed_min = 0.0
+        if inc.created_at:
+            elapsed_min = max(0.0, (now - inc.created_at).total_seconds() / 60.0)
+        remaining_min = round(sla_min - elapsed_min, 1)
+        if elapsed_min >= sla_min:
+            sla_status = "Breached"
+            breached_count += 1
+        elif elapsed_min >= sla_min * 0.75:
+            sla_status = "At Risk"
+            at_risk_count += 1
+        else:
+            sla_status = "On Track"
+
+        items.append({
+            "incident_id": inc.incident_id,
+            "category": inc.category,
+            "severity": inc.severity,
+            "status": inc.status,
+            "urgency_index": round(float(inc.urgency_index or 0.0), 2),
+            "landmark": inc.landmark,
+            "casualties_count": inc.casualties_count,
+            "golden_hour_sla_min": sla_min,
+            "elapsed_min": round(elapsed_min, 1),
+            "remaining_min": remaining_min,
+            "sla_status": sla_status,
+            "created_at": inc.created_at.isoformat() if inc.created_at else None,
+        })
+
+    return {
+        "count": len(items),
+        "breached_count": breached_count,
+        "at_risk_count": at_risk_count,
+        "queue": items,
+    }
+
+
 @router.get("/{incident_id}/history")
 def get_incident_history(incident_id: str, db: Session = Depends(get_db)):
     """Retrieve chronological status transition timeline for an incident."""

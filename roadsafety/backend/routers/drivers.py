@@ -133,3 +133,51 @@ def update_driver_duty(
     db.commit()
     db.refresh(driver)
     return {"success": True, "driver": _serialize_driver(driver)}
+
+
+class DriverAssignVehicle(BaseModel):
+    vehicle_id: int
+
+
+@router.post("/{driver_id}/assign-vehicle")
+def assign_vehicle_to_driver(
+    driver_id: int,
+    payload: DriverAssignVehicle,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles(["SUPER_ADMIN", "CONTROL_ROOM_OPERATOR", "admin"])),
+):
+    """Assign an emergency vehicle to a driver."""
+    driver = db.query(Driver).filter(Driver.id == driver_id).first()
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver not found")
+    veh = db.query(Vehicle).filter(Vehicle.id == payload.vehicle_id).first()
+    if not veh:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+
+    driver.assigned_vehicle_id = veh.id
+    veh.active_driver_id = driver.user_id
+    record_audit(db, admin.username, admin.role, "ASSIGN_DRIVER_VEHICLE", driver.badge_number, veh.callsign)
+    db.commit()
+    db.refresh(driver)
+    return {"success": True, "driver": _serialize_driver(driver), "vehicle_callsign": veh.callsign}
+
+
+@router.post("/{driver_id}/unassign-vehicle")
+def unassign_vehicle_from_driver(
+    driver_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles(["SUPER_ADMIN", "CONTROL_ROOM_OPERATOR", "admin"])),
+):
+    """Unassign a driver from their currently linked vehicle."""
+    driver = db.query(Driver).filter(Driver.id == driver_id).first()
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver not found")
+    if driver.assigned_vehicle_id:
+        veh = db.query(Vehicle).filter(Vehicle.id == driver.assigned_vehicle_id).first()
+        if veh and veh.active_driver_id == driver.user_id:
+            veh.active_driver_id = None
+    driver.assigned_vehicle_id = None
+    record_audit(db, admin.username, admin.role, "UNASSIGN_DRIVER_VEHICLE", driver.badge_number, "cleared")
+    db.commit()
+    db.refresh(driver)
+    return {"success": True, "driver": _serialize_driver(driver)}

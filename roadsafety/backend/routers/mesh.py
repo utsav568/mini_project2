@@ -4,8 +4,9 @@ roadsafety/backend/routers/mesh.py
 V2X BLE / RF Mesh Protocol Simulator endpoints with CRC-32 validation and CAP JSON.
 """
 
+import json
 from typing import List
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from ..database import get_db, BASE_DIR
@@ -25,16 +26,25 @@ _mesh_simulator = MeshProtocolSimulator(seed=42)
 @router.post("/simulate", response_model=MeshSimulateResponse)
 def simulate_v2x_transmission(payload: MeshSimulateRequest, db: Session = Depends(get_db)):
     """Simulate an ad-hoc multi-hop BLE mesh emergency broadcast."""
+    if not (-90.0 <= payload.latitude <= 90.0) or not (-180.0 <= payload.longitude <= 180.0):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid GPS coordinates: latitude must be in [-90, 90] and longitude in [-180, 180]",
+        )
+    urgency = max(0.0, min(10.0, float(payload.urgency_index)))
+    num_hops = payload.hops if payload.hops is not None else 4
+    if not (1 <= num_hops <= 10):
+        raise HTTPException(status_code=400, detail="hops must be between 1 and 10")
+
     res = _mesh_simulator.transmit_sync(
         latitude=payload.latitude,
         longitude=payload.longitude,
-        urgency=payload.urgency_index,
-        num_hops=payload.hops or 4,
+        urgency=urgency,
+        num_hops=num_hops,
         incident_type=payload.incident_type or "Road Accident",
     )
 
     # Save to relay log table
-    import json
     log = V2XRelayLog(
         total_hops=res.total_hops,
         hops_completed=res.hops_completed,
@@ -85,6 +95,9 @@ def list_mesh_nodes(db: Session = Depends(get_db)):
 
 
 @router.get("/logs")
-def list_relay_logs(db: Session = Depends(get_db)):
+def list_relay_logs(
+    limit: int = Query(50, ge=1, le=200, description="Maximum number of relay logs to return"),
+    db: Session = Depends(get_db),
+):
     """Retrieve recent V2X mesh transmission records."""
-    return db.query(V2XRelayLog).order_by(V2XRelayLog.timestamp.desc()).limit(50).all()
+    return db.query(V2XRelayLog).order_by(V2XRelayLog.timestamp.desc()).limit(limit).all()

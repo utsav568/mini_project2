@@ -141,6 +141,19 @@ Double-click:
 - `GET /api/mesh/nodes`, `POST /api/mesh/nodes`, `PATCH /api/mesh/nodes/{node_id}/status`: V2X mesh node registry and status control.
 - `GET /api/mesh/summary`: Mesh network health, node counts, average latency, and delivery ratio.
 - `GET /api/mesh/logs`: Recent V2X relay logs (`limit=1..200`).
+- `GET /api/mesh/failures`: Relay logs with non-`DELIVERED` final status.
+- `PATCH /api/mesh/nodes/{node_id}/firmware` & `DELETE /api/mesh/nodes/{node_id}`: Node firmware updates and offline node removal.
+- `GET /api/drivers`, `POST /api/drivers`, `GET /api/drivers/summary`: Driver roster, registration, and duty status summary.
+- `PATCH /api/drivers/{id}/duty`, `POST /api/drivers/{id}/assign-vehicle`, `POST /api/drivers/{id}/unassign-vehicle`, `GET /api/drivers/{id}/stats`: Driver lifecycle and performance.
+- `GET /api/dispatches`, `GET /api/dispatches/active`, `GET /api/dispatches/summary`, `GET /api/dispatches/{id}`: Dispatch board and turnaround metrics.
+- `PATCH /api/dispatches/{id}/eta`, `PATCH /api/dispatches/{id}/hospital`, `POST /api/dispatches/{id}/notes`, `GET /api/dispatches/{id}/timeline`: Live dispatch adjustments and timeline.
+- `GET /api/evidence`, `GET /api/evidence/summary`, `GET /api/evidence/{id}`, `PATCH /api/evidence/{id}/tags`, `DELETE /api/evidence/{id}`: Evidence catalog, tag curation, and cleanup.
+- `POST /api/corridors/plan`, `GET /api/corridors`, `GET /api/corridors/summary`, `POST /api/corridors/{id}/activate`, `POST /api/corridors/{id}/release`, `GET /api/corridors/intersections/{node_id}`: Green corridor signal preemption planner.
+- `GET /api/zones`, `GET /api/zones/summary`, `GET /api/zones/locate`, `GET /api/zones/{zone_id}`, `GET /api/zones/{zone_id}/coverage`: Delhi NCR response zones and coverage readiness.
+- `GET /api/contacts`, `GET /api/contacts/categories`, `POST /api/contacts`, `DELETE /api/contacts/{id}`: Regional emergency helpline directory.
+- `GET /api/system/live`, `GET /api/system/ready`, `GET /api/system/db-stats`, `GET /api/system/info`, `GET /api/system/thresholds`, `PATCH /api/system/thresholds`: Diagnostics probes, DB stats, and alert thresholds.
+- `GET /api/audit/entity/{target_entity}`, `GET /api/audit/stats`, `GET /api/audit/export/csv`: Dedicated audit trail lookup, stats, and CSV export.
+- Extended endpoints: `PATCH /api/incidents/{id}/witness`, `POST /api/incidents/{id}/reopen`, `GET /api/incidents/by-landmark`, `POST /api/incidents/bulk-status`, `GET /api/incidents/stats`, `POST /api/vehicles/{id}/refuel`, `GET /api/vehicles/{id}/dispatches`, `GET /api/vehicles/alerts/low-fuel`, `GET /api/hospitals/alerts`, `GET /api/hospitals/reservations/search`, `PATCH /api/hospitals/{id}/bed-inventory/{bed_id}`, `GET /api/notifications/stats`, `DELETE /api/notifications/{id}`, `GET /api/analytics/hourly`, `GET /api/analytics/matrix`, `GET /api/analytics/impact`, `GET /api/analytics/vehicle-types`, `GET /api/routing/graph-stats`, `GET /api/routing/node-lookup`, `GET /api/routing/speed-profiles`, `POST /api/ai/hazards`, `GET /api/ai/units`, `GET /api/auth/verify`, `GET /api/auth/roles-summary`, `POST /api/auth/check-password-strength`.
 - `WS /ws/telemetry`: Bi-directional real-time event broadcasting.
 
 ---

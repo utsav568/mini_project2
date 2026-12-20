@@ -498,6 +498,39 @@ async def override_incident_priority(
     }
 
 
+class IncidentWitnessUpdate(BaseModel):
+    witness_name: Optional[str] = None
+    witness_phone: Optional[str] = None
+
+
+@router.patch("/{incident_id}/witness")
+def update_incident_witness(
+    incident_id: str,
+    payload: IncidentWitnessUpdate,
+    db: Session = Depends(get_db),
+    user = Depends(require_roles(["CONTROL_ROOM_OPERATOR", "admin", "dispatcher"])),
+):
+    """Update witness contact details on an existing incident."""
+    inc = db.query(Incident).filter(Incident.incident_id == incident_id).first()
+    if not inc:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    if payload.witness_name is None and payload.witness_phone is None:
+        raise HTTPException(status_code=400, detail="Provide witness_name or witness_phone")
+    if payload.witness_name is not None:
+        inc.witness_name = payload.witness_name.strip() or "Anonymous Citizen"
+    if payload.witness_phone is not None:
+        inc.witness_phone = payload.witness_phone.strip() or "N/A"
+    record_audit(db, user.username, user.role, "UPDATE_WITNESS", incident_id, f"{inc.witness_name} ({inc.witness_phone})")
+    db.commit()
+    db.refresh(inc)
+    return {
+        "success": True,
+        "incident_id": inc.incident_id,
+        "witness_name": inc.witness_name,
+        "witness_phone": inc.witness_phone,
+    }
+
+
 @router.patch("/{incident_id}/status")
 async def update_status(
     incident_id: str,

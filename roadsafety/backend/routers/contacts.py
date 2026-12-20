@@ -7,7 +7,11 @@ control room dispatchers, and responders.
 
 from typing import List, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+
+from ..models import User
+from ..security import require_roles
 
 router = APIRouter(prefix="/api/contacts", tags=["Emergency Contacts"])
 
@@ -41,3 +45,49 @@ def list_contacts(
     if region:
         items = [c for c in items if region.strip().lower() in c["region"].lower()]
     return {"count": len(items), "contacts": items}
+
+
+class ContactCreate(BaseModel):
+    name: str
+    number: str
+    category: str = "Emergency"
+    region: str = "Delhi NCR"
+    is_24x7: bool = True
+
+
+@router.post("")
+def add_contact(
+    payload: ContactCreate,
+    admin: User = Depends(require_roles(["SUPER_ADMIN", "CONTROL_ROOM_OPERATOR", "admin"])),
+):
+    """Register a custom regional emergency contact entry."""
+    global _next_id
+    name = (payload.name or "").strip()
+    number = (payload.number or "").strip()
+    if not name or not number:
+        raise HTTPException(status_code=400, detail="name and number are required")
+    entry = {
+        "id": _next_id,
+        "name": name,
+        "number": number,
+        "category": (payload.category or "Emergency").strip(),
+        "region": (payload.region or "Delhi NCR").strip(),
+        "is_24x7": bool(payload.is_24x7),
+        "added_by": admin.username,
+    }
+    _next_id += 1
+    _contacts_store.append(entry)
+    return entry
+
+
+@router.delete("/{contact_id}")
+def delete_contact(
+    contact_id: int,
+    admin: User = Depends(require_roles(["SUPER_ADMIN", "admin"])),
+):
+    """Remove an emergency contact entry by ID."""
+    for idx, c in enumerate(_contacts_store):
+        if c["id"] == contact_id:
+            removed = _contacts_store.pop(idx)
+            return {"success": True, "removed": removed}
+    raise HTTPException(status_code=404, detail="Emergency contact not found")

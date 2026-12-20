@@ -57,3 +57,35 @@ def list_evidence(
         query = query.filter(IncidentEvidence.evidence_type == evidence_type.strip().lower())
     items = query.order_by(IncidentEvidence.uploaded_at.desc(), IncidentEvidence.id.desc()).limit(limit).all()
     return {"count": len(items), "evidence": [_serialize_evidence(ev) for ev in items]}
+
+
+class EvidenceTagsUpdate(BaseModel):
+    visual_tags: List[str]
+
+
+@router.get("/{evidence_id}")
+def get_evidence_detail(evidence_id: int, db: Session = Depends(get_db)):
+    """Retrieve metadata for a single incident evidence record."""
+    ev = db.query(IncidentEvidence).filter(IncidentEvidence.id == evidence_id).first()
+    if not ev:
+        raise HTTPException(status_code=404, detail="Evidence item not found")
+    return _serialize_evidence(ev)
+
+
+@router.patch("/{evidence_id}/tags")
+def update_evidence_tags(
+    evidence_id: int,
+    payload: EvidenceTagsUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(["SUPER_ADMIN", "CONTROL_ROOM_OPERATOR", "admin", "dispatcher"])),
+):
+    """Replace AI/operator visual tags on an evidence item."""
+    ev = db.query(IncidentEvidence).filter(IncidentEvidence.id == evidence_id).first()
+    if not ev:
+        raise HTTPException(status_code=404, detail="Evidence item not found")
+    cleaned = [t.strip() for t in (payload.visual_tags or []) if t and t.strip()]
+    ev.visual_tags = json.dumps(cleaned)
+    record_audit(db, user.username, user.role, "UPDATE_EVIDENCE_TAGS", str(ev.id), ", ".join(cleaned))
+    db.commit()
+    db.refresh(ev)
+    return {"success": True, "evidence": _serialize_evidence(ev)}

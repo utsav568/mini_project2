@@ -325,6 +325,27 @@ def bulk_update_incident_status(
     return {"success": True, "updated_count": len(updated), "updated": updated, "missing": missing}
 
 
+@router.get("/stats")
+def get_incident_stats(db: Session = Depends(get_db)):
+    """Return quick operational totals: active, resolved, casualties, and average urgency."""
+    items = db.query(Incident).all()
+    total = len(items)
+    resolved = sum(1 for i in items if i.status == "Resolved")
+    cancelled = sum(1 for i in items if i.status in ("Cancelled", "Rejected"))
+    active = total - resolved - cancelled
+    avg_urgency = round(sum(float(i.urgency_index or 0.0) for i in items) / total, 2) if total else 0.0
+    total_casualties = sum(int(i.casualties_count or 0) for i in items)
+    return {
+        "total": total,
+        "active": active,
+        "resolved": resolved,
+        "cancelled_or_rejected": cancelled,
+        "resolution_rate_pct": round((resolved / total) * 100.0, 1) if total else 0.0,
+        "avg_urgency_index": avg_urgency,
+        "total_casualties": total_casualties,
+    }
+
+
 @router.get("/by-landmark")
 def get_incidents_by_landmark(
     limit: int = Query(15, ge=1, le=100),

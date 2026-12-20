@@ -435,6 +435,25 @@ def get_incident_impact_summary(db: Session = Depends(get_db)):
     }
 
 
+@router.get("/vehicle-types")
+def get_vehicle_type_utilization(db: Session = Depends(get_db)):
+    """Compute fleet count, active units, and utilization percentage per vehicle type."""
+    groups = {}
+    for v in db.query(Vehicle).all():
+        t = v.vehicle_type or "unknown"
+        g = groups.setdefault(t, {"vehicle_type": t, "total": 0, "active": 0, "available": 0})
+        g["total"] += 1
+        if v.status in ACTIVE_VEHICLE_STATUSES:
+            g["active"] += 1
+        elif v.status == "Available":
+            g["available"] += 1
+    breakdown = []
+    for g in sorted(groups.values(), key=lambda x: x["vehicle_type"]):
+        g["utilization_pct"] = round((g["active"] / g["total"]) * 100.0, 1) if g["total"] else 0.0
+        breakdown.append(g)
+    return {"count": len(breakdown), "vehicle_types": breakdown}
+
+
 @router.get("/audit-logs")
 def list_audit_logs(
     action: Optional[str] = Query(None, description="Filter by audit action name"),

@@ -28,7 +28,14 @@ router = APIRouter(prefix="/api/hospitals", tags=["Hospitals & Emergency Beds"])
 
 
 ALLOWED_HOSPITAL_STATUSES = ("Operational", "Surge Capacity", "Diversion")
+ALLOWED_BED_TYPES = ("ICU", "Trauma", "General", "Emergency")
 FINALIZED_HANDOVER_STATUSES = ("Rejected", "Released", "Transferred")
+
+
+class HospitalBedItemCreate(BaseModel):
+    bed_number: str
+    bed_type: str = "ICU"
+    is_occupied: bool = False
 
 
 def generate_reservation_id(db: Optional[Session] = None) -> str:
@@ -450,6 +457,86 @@ def list_hospital_handoffs(hospital_id: int, db: Session = Depends(get_db)):
             }
             for h in records
         ],
+    }
+
+
+@router.get("/{hospital_id}/bed-inventory")
+def get_bed_inventory(
+    hospital_id: int,
+    bed_type: Optional[str] = Query(None),
+    available_only: bool = Query(False),
+    db: Session = Depends(get_db),
+):
+    """List individual room/bay beds for a hospital."""
+    hosp = db.query(Hospital).filter(Hospital.id == hospital_id).first()
+    if not hosp:
+        raise HTTPException(status_code=404, detail="Hospital not found")
+    query = db.query(HospitalBed).filter(HospitalBed.hospital_id == hospital_id)
+    if bed_type:
+        query = query.filter(HospitalBed.bed_type == bed_type.strip())
+    if available_only:
+        query = query.filter(HospitalBed.is_occupied == False)  # noqa: E712
+    beds = query.order_by(HospitalBed.bed_type, HospitalBed.bed_number).all()
+    return {
+        "hospital_id": hospital_id,
+        "count": len(beds),
+        "beds": [
+            {
+                "id": b.id,
+                "bed_number": b.bed_number,
+                "bed_type": b.bed_type,
+                "is_occupied": bool(b.is_occupied),
+                "current_reservation_id": b.current_reservation_id,
+                "last_updated": b.last_updated.isoformat() if b.last_updated else None,
+            }
+            for b in beds
+        ],
+    }
+
+
+@router.post("/{hospital_id}/bed-inventory")
+def add_bed_to_inventory(
+    hospital_id: int,
+    payload: HospitalBedItemCreate,
+    db: Session = Depends(get_db),
+    user = Depends(get_current_user),
+):
+    """Register an individual bed/bay in a hospital's tracked inventory."""
+    hosp = db.query(Hospital).filter(Hospital.id == hospital_id).first()
+    if not hosp:
+        raise HTTPException(status_code=404, detail="Hospital not found")
+    bed_num = (payload.bed_number or "").strip()
+    if not bed_num:
+        raise HTTPException(status_code=400, detail="bed_number is required")
+    if payload.bed_type not in ALLOWED_BED_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid bed_type '{payload.bed_type}'. Must be one of {ALLOWED_BED_TYPES}",
+        )
+    exists = db.query(HospitalBed).filter(
+        HospitalBed.hospital_id == hospital_id,
+        HospitalBed.bed_number == bed_num,
+    ).first()
+    if exists:
+        raise HTTPException(status_code=400, detail=f"Bed '{bed_num}' already exists at {hosp.name}")
+
+    bed = HospitalBed(
+        hospital_id=hospital_id,
+        bed_number=bed_num,
+        bed_type=payload.bed_type,
+        is_occupied=bool(payload.is_occupied),
+    )
+    db.add(bed)
+    record_audit(db, user.username, user.role, "ADD_HOSPITAL_BED", hosp.name, f"{bed.bed_type} {bed.bed_number}")
+    db.commit()
+    db.refresh(bed)
+    return {
+        "success": True,
+        "id": bed.id,
+        "hospital_id": hospital_id,
+        "bed_number": bed.bed_number,
+        "bed_type": bed.bed_type,
+        "is_occupied": bool(bed.is_occupied),
     }
 
 

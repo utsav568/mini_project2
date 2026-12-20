@@ -5,13 +5,15 @@ V2X BLE / RF Mesh Protocol Simulator endpoints with CRC-32 validation and CAP JS
 """
 
 import json
-from typing import List
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import get_db, BASE_DIR
-from ..models import V2XMeshNode, V2XRelayLog
+from ..models import V2XMeshNode, V2XRelayLog, User
 from ..schemas import MeshSimulateRequest, MeshSimulateResponse
+from ..security import require_roles, record_audit
 
 import sys
 if str(BASE_DIR) not in sys.path:
@@ -88,10 +90,122 @@ def simulate_v2x_transmission(payload: MeshSimulateRequest, db: Session = Depend
     }
 
 
+ALLOWED_NODE_TYPES = ("RSU", "Ambulance", "Police_Vehicle", "Transit_Bus", "Private_EV")
+ALLOWED_NODE_STATUSES = ("Online", "Degraded", "Offline")
+
+
+class MeshNodeCreate(BaseModel):
+    node_id: str
+    node_type: str
+    label: str
+    lat: float
+    lon: float
+    firmware_version: Optional[str] = "v2.5-vanet"
+    tx_power_dbm: Optional[float] = 20.0
+
+
+class MeshNodeStatusUpdate(BaseModel):
+    status: str
+
+
 @router.get("/nodes")
 def list_mesh_nodes(db: Session = Depends(get_db)):
     """Retrieve all smart roadside units and vehicular relay transceivers."""
     return db.query(V2XMeshNode).order_by(V2XMeshNode.node_type).all()
+
+
+@router.post("/nodes")
+def register_mesh_node(
+    payload: MeshNodeCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(["SUPER_ADMIN", "CONTROL_ROOM_OPERATOR", "admin"])),
+):
+    """Register a new V2X RSU or vehicular mesh relay node."""
+    node_id = (payload.node_id or "").strip().upper()
+    if not node_id:
+        raise HTTPException(status_code=400, detail="node_id is required")
+    if payload.node_type not in ALLOWED_NODE_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid node_type '{payload.node_type}'. Must be one of {ALLOWED_NODE_TYPES}",
+        )
+    if not (-90.0 <= payload.lat <= 90.0) or not (-180.0 <= payload.lon <= 180.0):
+        raise HTTPException(status_code=400, detail="Invalid GPS coordinates for mesh node")
+    if db.query(V2XMeshNode).filter(V2XMeshNode.node_id == node_id).first():
+        raise HTTPException(status_code=400, detail=f"Mesh node '{node_id}' already exists")
+
+    node = V2XMeshNode(
+        node_id=node_id,
+        node_type=payload.node_type,
+        label=(payload.label or node_id).strip(),
+        lat=payload.lat,
+        lon=payload.lon,
+        firmware_version=payload.firmware_version or "v2.5-vanet",
+        tx_power_dbm=float(payload.tx_power_dbm if payload.tx_power_dbm is not None else 20.0),
+        status="Online",
+    )
+    db.add(node)
+    record_audit(db, user.username, user.role, "REGISTER_MESH_NODE", node_id, payload.node_type)
+    db.commit()
+    db.refresh(node)
+    return {
+        "success": True,
+        "node_id": node.node_id,
+        "node_type": node.node_type,
+        "label": node.label,
+        "lat": node.lat,
+        "lon": node.lon,
+        "status": node.status,
+    }
+
+
+@router.patch("/nodes/{node_id}/status")
+def update_mesh_node_status(
+    node_id: str,
+    payload: MeshNodeStatusUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(["SUPER_ADMIN", "CONTROL_ROOM_OPERATOR", "admin"])),
+):
+    """Toggle operational status of a V2X mesh node."""
+    node = db.query(V2XMeshNode).filter(V2XMeshNode.node_id == node_id).first()
+    if not node:
+        raise HTTPException(status_code=404, detail="Mesh node not found")
+    if payload.status not in ALLOWED_NODE_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid node status '{payload.status}'. Must be one of {ALLOWED_NODE_STATUSES}",
+        )
+    node.status = payload.status
+    record_audit(db, user.username, user.role, "UPDATE_MESH_NODE", node.node_id, f"status={node.status}")
+    db.commit()
+    db.refresh(node)
+    return {"success": True, "node_id": node.node_id, "status": node.status}
+
+
+@router.get("/summary")
+def get_mesh_summary(db: Session = Depends(get_db)):
+    """Return V2X mesh network health, node counts by status/type, and relay performance averages."""
+    nodes = db.query(V2XMeshNode).all()
+    logs = db.query(V2XRelayLog).all()
+
+    by_status = {}
+    by_type = {}
+    for n in nodes:
+        by_status[n.status] = by_status.get(n.status, 0) + 1
+        by_type[n.node_type] = by_type.get(n.node_type, 0) + 1
+
+    avg_latency = round(sum(float(l.total_latency_ms or 0.0) for l in logs) / len(logs), 2) if logs else 0.0
+    avg_delivery = round(sum(float(l.delivery_ratio or 0.0) for l in logs) / len(logs), 3) if logs else 0.0
+
+    return {
+        "total_nodes": len(nodes),
+        "online_nodes": by_status.get("Online", 0),
+        "by_status": by_status,
+        "by_type": by_type,
+        "total_transmissions": len(logs),
+        "avg_latency_ms": avg_latency,
+        "avg_delivery_ratio": avg_delivery,
+    }
 
 
 @router.get("/logs")

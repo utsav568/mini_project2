@@ -135,6 +135,34 @@ def update_driver_duty(
     return {"success": True, "driver": _serialize_driver(driver)}
 
 
+@router.get("/{driver_id}/stats")
+def get_driver_stats(driver_id: int, db: Session = Depends(get_db)):
+    """Return dispatch count, completed missions, and average response time for a driver."""
+    driver = db.query(Driver).filter(Driver.id == driver_id).first()
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver not found")
+
+    dispatches = db.query(Dispatch).filter(Dispatch.driver_id == driver_id).all()
+    completed = sum(1 for d in dispatches if d.status == "Completed")
+    rejected = sum(1 for d in dispatches if d.status == "Rejected")
+    durations = [
+        (d.on_scene_at - d.assigned_at).total_seconds() / 60.0
+        for d in dispatches
+        if d.assigned_at and d.on_scene_at and d.on_scene_at >= d.assigned_at
+    ]
+    avg_resp = round(sum(durations) / len(durations), 2) if durations else 0.0
+    total_dist = round(sum(float(d.route_distance_km or 0.0) for d in dispatches), 2)
+
+    return {
+        "driver": _serialize_driver(driver),
+        "total_dispatches": len(dispatches),
+        "completed_dispatches": completed,
+        "rejected_dispatches": rejected,
+        "avg_response_time_min": avg_resp,
+        "total_distance_km": total_dist,
+    }
+
+
 class DriverAssignVehicle(BaseModel):
     vehicle_id: int
 
@@ -181,3 +209,31 @@ def unassign_vehicle_from_driver(
     db.commit()
     db.refresh(driver)
     return {"success": True, "driver": _serialize_driver(driver)}
+
+
+@router.get("/{driver_id}/stats")
+def get_driver_stats(driver_id: int, db: Session = Depends(get_db)):
+    """Return dispatch count, completed missions, and average response time for a driver."""
+    driver = db.query(Driver).filter(Driver.id == driver_id).first()
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver not found")
+
+    dispatches = db.query(Dispatch).filter(Dispatch.driver_id == driver_id).all()
+    completed = sum(1 for d in dispatches if d.status == "Completed")
+    rejected = sum(1 for d in dispatches if d.status == "Rejected")
+    durations = [
+        (d.on_scene_at - d.assigned_at).total_seconds() / 60.0
+        for d in dispatches
+        if d.assigned_at and d.on_scene_at and d.on_scene_at >= d.assigned_at
+    ]
+    avg_resp = round(sum(durations) / len(durations), 2) if durations else 0.0
+    total_dist = round(sum(float(d.route_distance_km or 0.0) for d in dispatches), 2)
+
+    return {
+        "driver": _serialize_driver(driver),
+        "total_dispatches": len(dispatches),
+        "completed_dispatches": completed,
+        "rejected_dispatches": rejected,
+        "avg_response_time_min": avg_resp,
+        "total_distance_km": total_dist,
+    }

@@ -89,3 +89,29 @@ def update_evidence_tags(
     db.commit()
     db.refresh(ev)
     return {"success": True, "evidence": _serialize_evidence(ev)}
+
+
+@router.delete("/{evidence_id}")
+def delete_evidence(
+    evidence_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles(["SUPER_ADMIN", "admin"])),
+):
+    """Remove an evidence metadata record and delete its stored file if present."""
+    ev = db.query(IncidentEvidence).filter(IncidentEvidence.id == evidence_id).first()
+    if not ev:
+        raise HTTPException(status_code=404, detail="Evidence item not found")
+    file_removed = False
+    if ev.file_path:
+        try:
+            fp = Path(ev.file_path)
+            if fp.exists() and fp.is_file():
+                fp.unlink()
+                file_removed = True
+        except Exception:
+            file_removed = False
+    file_name = ev.file_name
+    db.delete(ev)
+    record_audit(db, admin.username, admin.role, "DELETE_EVIDENCE", str(evidence_id), file_name)
+    db.commit()
+    return {"success": True, "deleted_id": evidence_id, "file_removed": file_removed}

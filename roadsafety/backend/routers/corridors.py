@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from ..database import BASE_DIR
 from ..models import User
 from ..security import require_roles
+from ..websocket_manager import ws_manager
 
 import sys
 if str(BASE_DIR) not in sys.path:
@@ -83,3 +84,49 @@ def list_corridors(status: Optional[str] = Query(None)):
     if status:
         items = [c for c in items if c["status"].lower() == status.strip().lower()]
     return {"count": len(items), "corridors": items}
+
+
+@router.post("/{corridor_id}/activate")
+async def activate_green_corridor(
+    corridor_id: str,
+    user: User = Depends(require_roles(["SUPER_ADMIN", "CONTROL_ROOM_OPERATOR", "admin", "dispatcher"])),
+):
+    """Switch all planned corridor intersections to GREEN preemption."""
+    corridor = _corridors_store.get(corridor_id)
+    if not corridor:
+        raise HTTPException(status_code=404, detail="Green corridor not found")
+    if corridor["status"] == "Released":
+        raise HTTPException(status_code=400, detail="Cannot reactivate a released corridor")
+    corridor["status"] = "Active"
+    corridor["activated_at"] = datetime.now(timezone.utc).isoformat()
+    for sig in corridor["signals"]:
+        sig["signal_state"] = "GREEN_PREEMPTED"
+    await ws_manager.broadcast("GREEN_CORRIDOR_ACTIVATED", {
+        "corridor_id": corridor_id,
+        "incident_id": corridor["incident_id"],
+        "intersections_count": corridor["intersections_count"],
+        "activated_by": user.username,
+    })
+    return {"success": True, "corridor": corridor}
+
+
+@router.post("/{corridor_id}/release")
+async def release_green_corridor(
+    corridor_id: str,
+    user: User = Depends(require_roles(["SUPER_ADMIN", "CONTROL_ROOM_OPERATOR", "admin", "dispatcher"])),
+):
+    """Release signal preemption and restore normal traffic cycle."""
+    corridor = _corridors_store.get(corridor_id)
+    if not corridor:
+        raise HTTPException(status_code=404, detail="Green corridor not found")
+    if corridor["status"] == "Released":
+        raise HTTPException(status_code=400, detail="Corridor already released")
+    corridor["status"] = "Released"
+    corridor["released_at"] = datetime.now(timezone.utc).isoformat()
+    for sig in corridor["signals"]:
+        sig["signal_state"] = "NORMAL"
+    await ws_manager.broadcast("GREEN_CORRIDOR_RELEASED", {
+        "corridor_id": corridor_id,
+        "released_by": user.username,
+    })
+    return {"success": True, "corridor": corridor}
